@@ -275,7 +275,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
   onCloseTracking: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const { session } = useAuth();
+  const { session, accountType } = useAuth();
   const [selectedBranch, setSelectedBranch] = useState<BranchOption | null>(null);
   const { prices, inStock, loading: pricesLoading, error: pricesError, refresh: refreshPrices } = useBranchPricing(selectedBranch?.id ?? null);
   const customerName = [
@@ -1551,7 +1551,9 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
 
       <Text style={styles.sumSection}>Cost & Loyalty Rewards</Text>
       {summaryRow('Estimated Cost:', `₱ ${total.toLocaleString()}`)}
-      {summaryRow('Loyalty Points:', `+${estimatedLoyaltyPoints} pts`, colors.greenBright)}
+      {accountType === 'commercial'
+        ? summaryRow('Commercial 30+1:', '+1 qualifying purchase after delivery', colors.greenBright)
+        : summaryRow('Loyalty Points:', `+${estimatedLoyaltyPoints} pts`, colors.greenBright)}
       <View style={styles.hair} />
 
       <Pressable

@@ -798,6 +798,42 @@ test('tracking back responds near the arrow and returns to the previous Home ent
   } finally { await context.close(); }
 });
 
+for (const accountType of ['household', 'commercial']) {
+  test(`${accountType} checkout shows its own loyalty track for a multi-cylinder order`, { timeout: 30_000 }, async () => {
+    const session = sessionFor('customer');
+    session.user.app_metadata.account_type = accountType;
+    const { context, page, requests, errors } = await newContext(session, { reducedMotion: 'reduce' });
+    page.setDefaultTimeout(5_000);
+    try {
+      await context.route('**/api/branches/public', route => route.fulfill({ json: { branches: [
+        { id: 'test-branch', name: 'Test branch', address: 'Test address', city: null, province: null },
+      ] } }));
+      await context.route('**/api/prices/for-branch/test-branch', route => route.fulfill({ json: {
+        prices: ['50kg', '22kg', '11kg', '5kg', '2.7kg'].map(cylinder_size => ({ cylinder_size, unit_price: 1200, available_qty: 4 })),
+      } }));
+      await page.goto(`${baseUrl}/customer/order`);
+      await page.getByText('Choose cylinders', { exact: true }).click();
+      await page.getByRole('button', { name: 'Select 11 KG cylinder' }).click();
+      await page.getByRole('button', { name: 'Add one 11 KG cylinder' }).click();
+      await page.getByText('Review order', { exact: true }).click();
+      await page.getByText('Deliver now', { exact: true }).click();
+      await page.getByRole('button', { name: 'REVIEW ORDER', exact: true }).click();
+      if (accountType === 'commercial') {
+        await page.getByText('Commercial 30+1:', { exact: true }).waitFor();
+        await page.getByText('+1 qualifying purchase after delivery', { exact: true }).waitFor();
+        assert.equal(await page.getByText('Loyalty Points:', { exact: true }).count(), 0);
+        assert.equal(await page.getByText(/^\+\d+ pts$/).count(), 0);
+      } else {
+        await page.getByText('Loyalty Points:', { exact: true }).waitFor();
+        await page.getByText(/^\+\d+ pts$/).waitFor();
+        assert.equal(await page.getByText('Commercial 30+1:', { exact: true }).count(), 0);
+      }
+      assert.equal(requests.some(request => request.method !== 'GET'), false, 'preview does not submit an order or credit rewards');
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+}
+
 test('closing tracking after checkout returns to Home after placing just one order', { timeout: 15_000 }, async () => {
   const orders = [];
   const { context, page, requests } = await newContext(sessionFor('customer'), { orders, reducedMotion: 'reduce' });

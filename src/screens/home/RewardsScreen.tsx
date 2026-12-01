@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { uuid } from 'expo-modules-core';
+import { uuid } from 'expo';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -205,6 +205,7 @@ function CommercialRewardsScreen({
   const branchPurchases = purchases.filter((purchase) => purchase.branch_id === selected?.id);
   const history = showAllHistory ? branchPurchases : branchPurchases.slice(0, 3);
   const availableRewards = account?.completed_cycles ?? 0;
+  const rewardRequestDisabled = availableRewards < 1 || redeeming || !!loyaltyError;
 
   const requestReward = async () => {
     if (!account || availableRewards < 1) return;
@@ -340,12 +341,12 @@ function CommercialRewardsScreen({
           {redeemError ? <Text style={styles.commercialApprovalNote}>{redeemError}</Text> : null}
           <Pressable
             accessibilityRole="button"
-            accessibilityState={{ disabled: availableRewards < 1 || redeeming || !!loyaltyError }}
-            disabled={availableRewards < 1 || redeeming || !!loyaltyError}
-            style={styles.commercialRewardButton}
+            accessibilityState={{ disabled: rewardRequestDisabled }}
+            disabled={rewardRequestDisabled}
+            style={[styles.commercialRewardButton, rewardRequestDisabled && styles.commercialRewardButtonDisabled]}
             onPress={requestReward}
           >
-            <Text style={styles.commercialRewardButtonText}>
+            <Text style={[styles.commercialRewardButtonText, rewardRequestDisabled && styles.commercialRewardButtonTextDisabled]}>
               {redeeming
                 ? 'Requesting…'
                 : availableRewards > 0
@@ -865,12 +866,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: 44,
     borderRadius: radii.button,
-    backgroundColor: colors.redeemPale,
+    backgroundColor: colors.primary,
     marginTop: 16,
+  },
+  commercialRewardButtonDisabled: {
+    backgroundColor: colors.redeemPale,
   },
   commercialRewardButtonText: {
     fontFamily: fonts.semibold,
     fontSize: 13,
+    color: '#fff',
+  },
+  commercialRewardButtonTextDisabled: {
     color: colors.disabledGray,
   },
 
