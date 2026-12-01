@@ -96,6 +96,12 @@ function mobileRoleFromSession(session: Session | null): MobileRole {
   return typeof role === 'string' ? 'unsupported' : null;
 }
 
+export function customerProfileContact(user: Session['user'] | undefined): string {
+  const contact = user?.user_metadata.contact_number;
+  if (contact === null) return '';
+  return typeof contact === 'string' ? contact.trim() : user?.phone ?? '';
+}
+
 function isActiveSession(session: Session): boolean {
   return String(session.user.app_metadata.status ?? '').toLowerCase() === 'active';
 }
@@ -254,6 +260,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(() => {
+    const refreshProfile = async (): Promise<{ error: string | null }> => {
+      if (!session?.user) return { error: 'No signed-in customer found' };
+      try {
+        // Auth persists the refreshed session and notifies the listener above.
+        const { data, error } = await supabase.auth.refreshSession();
+        if (error || data.session?.user.id !== session.user.id) {
+          return { error: 'Could not refresh your profile. Try again.' };
+        }
+        return { error: null };
+      } catch {
+        return { error: 'Could not refresh your profile. Try again.' };
+      }
+    };
+
     // The authenticated user's protected claims decide both role and customer
     // track. The login form never asks the user to choose either one.
     const runSignIn = async (
@@ -483,17 +503,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(null);
         return { error: null };
       },
-      refreshProfile: async () => {
-        if (!session?.user) return { error: 'No signed-in customer found' };
-
-        const { data, error } = await supabase.auth.getUser();
-        if (error) return { error: error.message };
-
-        // getUser validates against Auth and returns current metadata. Preserve
-        // the existing tokens while replacing only the customer user payload.
-        setSession((current) => current ? { ...current, user: data.user } : current);
-        return { error: null };
-      },
+      refreshProfile,
       updateProfile: async (input) => {
         if (!session?.user) return { error: 'No signed-in customer found' };
 
@@ -510,12 +520,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return { error: 'Enter a valid PH mobile number' };
         }
 
-        const user = session.user;
-        const metadata = user.user_metadata;
-        const profileContact = metadata.contact_number;
-        const previousContact = profileContact === null ? null : normalizePhMobile(
-          typeof profileContact === 'string' ? profileContact : user.phone ?? '',
-        );
+        const metadata = session.user.user_metadata;
+        const previousContact = normalizePhMobile(customerProfileContact(session.user));
         const nameChanged = firstName !== metadata.first_name || lastName !== metadata.last_name;
         const addressChanged = address !== metadata.address;
         const contactChanged = contactNumber !== previousContact;
@@ -534,22 +540,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const data: unknown = await response.json().catch(() => null);
             return { error: apiErrorMessage(data, 'Could not save your profile. Try again.') };
           }
-          setSession(current => current?.user.id === user.id ? {
-            ...current,
-            user: {
-              ...current.user,
-              user_metadata: {
-                ...current.user.user_metadata,
-                ...(nameChanged ? { first_name: firstName, last_name: lastName } : {}),
-                ...(addressChanged ? { address } : {}),
-                ...(contactChanged ? { contact_number: contactNumber } : {}),
-              },
-            },
-          } : current);
-          return { error: null };
         } catch {
           return { error: 'Could not reach the service to save your profile. Try again.' };
         }
+        const { error } = await refreshProfile();
+        return { error: error ? 'Your changes were saved. Try again to refresh your profile.' : null };
       },
       signOut: async () => {
         // Logout must clear the local session even if the network is down or

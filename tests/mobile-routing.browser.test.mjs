@@ -1384,10 +1384,20 @@ test('a Commercial customer can still select the signup address after saving a n
   } finally { await context.close(); }
 });
 
-test('customer profile edits use the CRM API and preserve unrelated fields', { timeout: 15000 }, async () => {
-  const { context, page } = await newContext(sessionFor('customer'));
+test('customer profile edits use the CRM API and survive reload', { timeout: 15000 }, async () => {
+  const session = sessionFor('customer');
+  session.user.phone = session.user.user_metadata.contact_number;
+  const { context, page } = await newContext(session);
   try {
     let patch;
+    await context.route(url => url.origin === authOrigin && url.pathname === '/auth/v1/token', route => {
+      assert.equal(new URL(route.request().url()).searchParams.get('grant_type'), 'refresh_token');
+      assert.ok(patch, 'Session refresh follows the committed profile update');
+      return route.fulfill({ json: {
+        ...session,
+        user: { ...session.user, user_metadata: { ...session.user.user_metadata, first_name: 'Updated', contact_number: '' } },
+      } });
+    });
     await context.route('**/api/customer/profile', route => {
       assert.equal(route.request().method(), 'PATCH');
       patch = route.request().postDataJSON();
@@ -1396,9 +1406,14 @@ test('customer profile edits use the CRM API and preserve unrelated fields', { t
     await page.goto(baseUrl + '/customer/profile');
     await page.getByText('EDIT', { exact: true }).click();
     await page.getByText('First Name', { exact: true }).locator('..').locator('input').fill('Updated');
+    await page.getByPlaceholder('9XX XXX XXXX').fill('');
     await page.getByText('SAVE', { exact: true }).click();
     await page.getByText('Profile updated', { exact: true }).waitFor();
-    assert.deepEqual(patch, { firstName: 'Updated', lastName: 'Test' });
+    assert.deepEqual(patch, { firstName: 'Updated', lastName: 'Test', contactNumber: null });
     await page.getByText('Updated Test', { exact: true }).waitFor();
+    await page.reload();
+    await page.getByText('Updated Test', { exact: true }).waitFor({ timeout: 5000 });
+    await page.getByText('Contact Number', { exact: true }).locator('..').getByText('Not provided').waitFor();
+    await page.getByText('Test address', { exact: true }).waitFor();
   } finally { await context.close(); }
 });

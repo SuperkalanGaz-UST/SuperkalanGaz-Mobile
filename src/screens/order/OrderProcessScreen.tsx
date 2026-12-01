@@ -11,7 +11,7 @@ import { cylinderFor, images } from '@/lib/assets';
 import { PrimaryButton } from '@/components/ui/controls';
 import { BottomSheetModal, Toast } from '@/components/ui/overlays';
 import { CylinderSize, formatPeso, useBranchPricing } from '@/contexts/PricingContext';
-import { useAuth } from '@/contexts/AuthContext';
+import { customerProfileContact, useAuth } from '@/contexts/AuthContext';
 import { apiErrorMessage, apiFetch } from '@/lib/api';
 import { normalizePhMobile } from '@/lib/phMobile';
 import { PH_ADDRESS_AREAS, PH_LOCATION_DATA_VERSION, type PhAddressArea } from '@/lib/phLocations';
@@ -283,10 +283,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
     metadataText(session?.user.user_metadata?.last_name),
   ].filter(Boolean).join(' ').trim() || metadataText(session?.user.user_metadata?.display_name) || 'Customer';
   const profileAddress = metadataText(session?.user.user_metadata?.address);
-  const profilePhone = session?.user.user_metadata?.contact_number;
-  const profileContact = profilePhone === null
-    ? ''
-    : metadataText(profilePhone) || session?.user.phone || '';
+  const profileContact = customerProfileContact(session?.user);
   const customerContact = normalizePhMobile(profileContact) ?? profileContact;
   const initialAddress: SavedAddress | null = useMemo(() => profileAddress
     ? {

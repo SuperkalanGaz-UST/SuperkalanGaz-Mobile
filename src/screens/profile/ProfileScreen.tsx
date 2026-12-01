@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { useAuth } from '@/contexts/AuthContext';
+import { customerProfileContact, useAuth } from '@/contexts/AuthContext';
 import { colors } from '@/theme/colors';
 import { fonts } from '@/theme/fonts';
 import { radii } from '@/theme/metrics';
@@ -26,10 +26,8 @@ function toSubscriberNumber(value: string): string {
  * Profile (Figma "MyProfile"): personal details (view/edit), reset-password sheet,
  * and account preferences toggles. Maps to the CIM module (AGENTS.md §8).
  *
- * Customer-facing profile fields come from the active Supabase user. Name,
- * address, optional contact number, and avatar live in user metadata until the
- * customer CIM profile endpoint lands; the immutable customer identity comes
- * from the authenticated user's UUID.
+ * Display customer profile metadata from the active session. The CIM API saves
+ * edits and Auth refreshes the session with the saved values.
  */
 export function ProfileScreen({
   initialSection = 'personal',
@@ -57,9 +55,7 @@ export function ProfileScreen({
   const sessionFirstName = metadataText(metadata?.first_name);
   const sessionLastName = metadataText(metadata?.last_name);
   const sessionAddress = metadataText(metadata?.address);
-  const sessionContact = metadata?.contact_number === null
-    ? ''
-    : metadataText(metadata?.contact_number) || session?.user.phone || '';
+  const sessionContact = customerProfileContact(session?.user);
   const sessionEmail = session?.user.email ?? '';
   const avatarUrl = metadataText(metadata?.avatar_url);
 
