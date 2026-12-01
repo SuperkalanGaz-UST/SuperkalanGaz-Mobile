@@ -57,7 +57,9 @@ export function ProfileScreen({
   const sessionFirstName = metadataText(metadata?.first_name);
   const sessionLastName = metadataText(metadata?.last_name);
   const sessionAddress = metadataText(metadata?.address);
-  const sessionContact = metadataText(metadata?.contact_number) || session?.user.phone || '';
+  const sessionContact = metadata?.contact_number === null
+    ? ''
+    : metadataText(metadata?.contact_number) || session?.user.phone || '';
   const sessionEmail = session?.user.email ?? '';
   const avatarUrl = metadataText(metadata?.avatar_url);
 

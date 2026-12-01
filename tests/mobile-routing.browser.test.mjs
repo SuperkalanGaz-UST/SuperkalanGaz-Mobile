@@ -198,7 +198,7 @@ test('signup and password recovery have public routes without putting recovery p
   } finally { await context.close(); }
 });
 
-test('normal signup shows a local privacy notice and continues to email verification', { timeout: 20_000 }, async () => {
+test('signup shows the privacy notice and opens the guide once after email verification', { timeout: 20_000 }, async () => {
   const { context, page, requests } = await newContext(sessionFor('customer'), {
     signedOut: true, viewport: { width: 320, height: 380 },
   });
@@ -254,6 +254,19 @@ test('normal signup shows a local privacy notice and continues to email verifica
       accountType: 'household',
     });
     assert.deepEqual(requests, []);
+
+    const otp = page.locator('input[maxlength="1"]');
+    for (let i = 0; i < 6; i++) await otp.nth(i).fill(String(i+1));
+    await page.getByText('Verify email', { exact: true }).click();
+    const guide = page.getByTestId('app-guide-card');
+    await guide.waitFor({ state: 'visible' });
+    await guide.getByRole('button', { name: 'Close guide' }).click();
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('button', { name: /Log Out Sign out of this device/ }).click();
+    await page.getByText('YES, LOG ME OUT', { exact: true }).click();
+    await signIn(page);
+    await page.getByRole('button', { name: 'Open app guide', exact: true }).waitFor();
+    assert.equal(await guide.count(), 0);
   } finally { await context.close(); }
 });
 
@@ -763,7 +776,6 @@ test('tracking back responds near the arrow and returns to the previous Home ent
   });
   try {
     await page.goto(`${baseUrl}/customer/home`);
-    await page.getByRole('button', { name: 'Close guide', exact: true }).click();
     const activeOrder = page.getByRole('button', { name: 'View active order status', exact: true });
     await activeOrder.click();
     const title = page.getByText('Track my Order', { exact: true });
@@ -916,8 +928,6 @@ test('customer tracking stays Preparing after rider acceptance and advances only
     await card.getByText('5 cylinders', { exact: true }).waitFor();
     await card.getByText('1 × 2.7 kg', { exact: true }).waitFor();
     await card.getByText('1 × 50 kg', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Close guide', exact: true }).click();
-    await page.getByTestId('app-guide-card').waitFor({ state: 'hidden' });
     await card.click();
     await page.getByText('Track my Order', { exact: true }).waitFor();
 
@@ -938,7 +948,7 @@ test('customer tracking stays Preparing after rider acceptance and advances only
   } finally { await context.close(); }
 });
 
-test('the customer can choose a delivery pin in the browser', { timeout: 15_000 }, async () => {
+test('panning the delivery map keeps the pin centered and updates the delivery details', { timeout: 15_000 }, async () => {
   const { context, page } = await newContext(sessionFor('customer'), { viewport: { width: 320, height: 568 } });
   try {
     await context.route('https://unpkg.com/maplibre-gl@*/dist/maplibre-gl.js', route => route.fulfill({
@@ -946,19 +956,34 @@ test('the customer can choose a delivery pin in the browser', { timeout: 15_000 
       body: `window.maplibregl = {
         Map: class {
           touchZoomRotate = { disableRotation() {} };
-          constructor() { const canvas = document.createElement('canvas'); canvas.style.cssText = 'width:100%;height:100%;display:block'; document.querySelector('#map').append(canvas); }
+          listeners = {};
+          constructor({ center }) {
+            this.center = { lng: center[0], lat: center[1] };
+            const canvas = document.createElement('canvas');
+            canvas.style.cssText = 'width:100%;height:100%;display:block';
+            document.querySelector('#map').append(canvas);
+            canvas.onpointerup = originalEvent => this.jumpTo({ center: [120.99, 14.604] }, { originalEvent });
+          }
           on(event, listener) {
             if (event === 'load') setTimeout(listener, 0);
-            if (event === 'click') document.querySelector('canvas').onclick = () => listener({ lngLat: { lat: 14.604, lng: 120.99 } });
+            this.listeners[event] = listener;
+          }
+          getCenter() { return this.center; }
+          jumpTo({ center }, event = {}) {
+            this.center = { lng: center[0], lat: center[1] };
+            this.listeners.move();
+            this.listeners.moveend(event);
           }
           resize() {}
-          easeTo() {}
         },
         Marker: class {
-          setLngLat(position) { this.position = { lng: position[0], lat: position[1] }; return this; }
-          getLngLat() { return this.position; }
+          constructor(options) { document.querySelector('canvas').dataset.draggable = String(Boolean(options.draggable)); }
+          setLngLat(position) {
+            document.querySelector('canvas').dataset.marker = JSON.stringify(Array.isArray(position)
+              ? position : [position.lng, position.lat]);
+            return this;
+          }
           addTo() { return this; }
-          on() {}
         },
       };`,
     }));
@@ -973,7 +998,9 @@ test('the customer can choose a delivery pin in the browser', { timeout: 15_000 
     assert.equal(await page.getByText('React Native WebView does not support this platform.').count(), 0);
     const confirm = page.getByText('Use this location', { exact: true });
     const map = page.frameLocator('iframe[title="Delivery location map"]').locator('canvas');
-    await map.click();
+    await map.dispatchEvent('pointerup');
+    assert.equal(await map.getAttribute('data-draggable'), 'false');
+    assert.equal(await map.getAttribute('data-marker'), '[120.99,14.604]');
     await confirm.click();
     await page.locator('input[value="Test delivery street"]').waitFor();
   } finally { await context.close(); }
@@ -1306,4 +1333,72 @@ test('History tab shows a red bubble counting only in-progress orders', { timeou
     await allClosed.page.getByRole('button', { name: 'History', exact: true }).waitFor();
     assert.equal(await allClosed.page.getByTestId('history-badge').count(), 0);
   } finally { await allClosed.context.close(); }
+});
+
+test('a Commercial customer can still select the signup address after saving a new address', { timeout: 25000 }, async () => {
+  const account = sessionFor('customer');
+  account.user.app_metadata.account_type = 'commercial';
+  const { context, page } = await newContext(account);
+  let rows = [];
+  let posted;
+  try {
+    page.setDefaultTimeout(6000);
+    await context.route('**/api/customer/addresses', async route => {
+      if (route.request().method() === 'POST') {
+        posted = route.request().postDataJSON();
+        const entry = { id: 'new-address', label: posted.label, street: posted.street,
+          full_address: [posted.street, posted.barangay, posted.city, posted.province].join(', '),
+          province: posted.province, city: posted.city, barangay: posted.barangay,
+          contact_number: posted.contactNumber, landmark: null, latitude: null, longitude: null };
+        rows.push(entry);
+        return route.fulfill({ status: 201, json: { address: entry } });
+      }
+      return route.fulfill({ json: { addresses: rows } });
+    });
+    await page.goto(baseUrl + '/customer/order');
+    await page.getByRole('button', { name: /Selected delivery address: Home, Test address/ }).waitFor();
+    await page.getByRole('button', { name: 'Add another address' }).click();
+    await page.getByRole('button', { name: 'Enter address manually' }).click();
+    await page.getByPlaceholder('Home', { exact: true }).fill('Office');
+    await page.getByPlaceholder('9XX XXX XXXX').fill('9171234567');
+    await page.getByRole('button', { name: 'Select province, highly urbanized city, or NCR' }).click();
+    await page.getByRole('button', { name: 'Abra', exact: true }).click();
+    await page.getByText('Select city', { exact: true }).click();
+    await page.getByRole('button', { name: 'Bangued', exact: true }).click();
+    await page.getByText('Select barangay', { exact: true }).click();
+    await page.getByRole('button', { name: 'Agtangao', exact: true }).click();
+    await page.getByPlaceholder('123 Mabini Street').fill('99 Synthetic Street');
+    await page.getByRole('button', { name: 'Save address', exact: true }).click();
+    const office = page.getByRole('button', { name: /Selected delivery address: Office,/ });
+    await office.waitFor();
+    await office.click();
+    await page.getByText('Test address', { exact: true }).waitFor();
+    await page.reload();
+    await office.waitFor();
+    await office.click();
+    await page.getByText('Select Address', { exact: true }).waitFor();
+    await page.getByText('Test address', { exact: true }).click();
+    await page.getByRole('button', { name: /Selected delivery address: Home, Test address/ }).waitFor();
+    assert.equal(posted.label, 'Office');
+    assert.equal(account.user.user_metadata.address, 'Test address');
+  } finally { await context.close(); }
+});
+
+test('customer profile edits use the CRM API and preserve unrelated fields', { timeout: 15000 }, async () => {
+  const { context, page } = await newContext(sessionFor('customer'));
+  try {
+    let patch;
+    await context.route('**/api/customer/profile', route => {
+      assert.equal(route.request().method(), 'PATCH');
+      patch = route.request().postDataJSON();
+      return route.fulfill({ status: 204 });
+    });
+    await page.goto(baseUrl + '/customer/profile');
+    await page.getByText('EDIT', { exact: true }).click();
+    await page.getByText('First Name', { exact: true }).locator('..').locator('input').fill('Updated');
+    await page.getByText('SAVE', { exact: true }).click();
+    await page.getByText('Profile updated', { exact: true }).waitFor();
+    assert.deepEqual(patch, { firstName: 'Updated', lastName: 'Test' });
+    await page.getByText('Updated Test', { exact: true }).waitFor();
+  } finally { await context.close(); }
 });

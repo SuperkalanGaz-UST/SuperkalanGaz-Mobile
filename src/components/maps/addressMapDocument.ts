@@ -64,7 +64,7 @@ export function createMapHtml(center: AddressMapCoordinate, pin: AddressMapCoord
         window.addEventListener('message', function (event) {
           const position = event.data;
           if (event.source !== window.parent || position?.type !== 'addressMapPosition') return;
-          const coordinates = [position.centerLng, position.centerLat, position.pinLng, position.pinLat];
+          const coordinates = [position.centerLng, position.centerLat];
           if (coordinates.every(Number.isFinite)) window.setAddressMapPosition?.(...coordinates);
         });
       }
@@ -75,7 +75,7 @@ export function createMapHtml(center: AddressMapCoordinate, pin: AddressMapCoord
         const map = new maplibregl.Map({
           container: 'map',
           style: '${OPENFREEMAP_LIBERTY_STYLE}',
-          center: [${center.longitude}, ${center.latitude}],
+          center: [${pin.longitude}, ${pin.latitude}],
           zoom: 15,
           attributionControl: true,
           dragRotate: false,
@@ -85,11 +85,15 @@ export function createMapHtml(center: AddressMapCoordinate, pin: AddressMapCoord
         map.touchZoomRotate.disableRotation();
         if (window.ResizeObserver) new ResizeObserver(() => map.resize()).observe(document.getElementById('map'));
 
-        const marker = new maplibregl.Marker({ color: '#087eb9', draggable: true })
+        const marker = new maplibregl.Marker({ color: '#087eb9' })
           .setLngLat([${pin.longitude}, ${pin.latitude}])
           .addTo(map);
 
-        function publishPin(coordinate) {
+        let publishedPin;
+        function publishPin() {
+          const coordinate = map.getCenter();
+          if (publishedPin?.lat === coordinate.lat && publishedPin?.lng === coordinate.lng) return;
+          publishedPin = coordinate;
           sendToApp({
             type: 'pinChange',
             latitude: coordinate.lat,
@@ -97,13 +101,15 @@ export function createMapHtml(center: AddressMapCoordinate, pin: AddressMapCoord
           });
         }
 
-        map.on('click', function (event) {
-          marker.setLngLat(event.lngLat);
-          publishPin(event.lngLat);
+        map.on('move', function () {
+          marker.setLngLat(map.getCenter());
         });
-
-        marker.on('dragend', function () {
-          publishPin(marker.getLngLat());
+        map.on('moveend', function (event) {
+          if (event.originalEvent) publishPin();
+        });
+        map.on('click', function (event) {
+          map.jumpTo({ center: event.lngLat });
+          publishPin();
         });
 
         const loadTimeout = setTimeout(showMapError, 12000);
@@ -115,13 +121,12 @@ export function createMapHtml(center: AddressMapCoordinate, pin: AddressMapCoord
         });
 
         let lastCenter = [${center.longitude}, ${center.latitude}];
-        window.setAddressMapPosition = function (centerLng, centerLat, pinLng, pinLat) {
-          const currentPin = marker.getLngLat();
-          if (currentPin.lng !== pinLng || currentPin.lat !== pinLat) marker.setLngLat([pinLng, pinLat]);
-          if (lastCenter[0] !== centerLng || lastCenter[1] !== centerLat) {
-            lastCenter = [centerLng, centerLat];
-            map.easeTo({ center: lastCenter, zoom: 15, duration: 350 });
-          }
+        window.setAddressMapPosition = function (centerLng, centerLat) {
+          if (lastCenter[0] === centerLng && lastCenter[1] === centerLat) return;
+          lastCenter = [centerLng, centerLat];
+          // A device location has already been delivered to the address form.
+          publishedPin = { lng: centerLng, lat: centerLat };
+          map.jumpTo({ center: lastCenter, zoom: 15 });
         };
       } catch (error) {
         showMapError();
