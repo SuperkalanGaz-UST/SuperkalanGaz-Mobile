@@ -16,15 +16,14 @@ export function AddressMap({ center, pin, onPinChange }: AddressMapProps) {
   const [mapError, setMapError] = useState(false);
 
   const { longitude: centerLng, latitude: centerLat } = center;
-  const { longitude: pinLng, latitude: pinLat } = pin;
   const syncMapPosition = useCallback(() => {
     webViewRef.current?.injectJavaScript(`
       if (window.setAddressMapPosition) {
-        window.setAddressMapPosition(${centerLng}, ${centerLat}, ${pinLng}, ${pinLat});
+        window.setAddressMapPosition(${centerLng}, ${centerLat});
       }
       true;
     `);
-  }, [centerLng, centerLat, pinLng, pinLat]);
+  }, [centerLng, centerLat]);
 
   useEffect(() => {
     syncMapPosition();

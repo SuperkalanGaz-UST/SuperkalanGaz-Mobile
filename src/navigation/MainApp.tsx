@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
+import { useAuth } from '@/contexts/AuthContext';
 import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack';
 import { HomeScreen } from '@/screens/home/HomeScreen';
 import { OrdersScreen } from '@/screens/orders/OrdersScreen';
@@ -46,6 +47,7 @@ function CustomerScreen({ navigation, route, firstGuide, dismissGuide }: NativeS
         initialTab={route.name === 'rewards' ? 'rewards' : 'home'}
         initialRewardsSection={route.params?.rewardsSection}
         showGuide={(route.name === 'home' && firstGuide) || Boolean(route.params?.showGuide)}
+        onDismissGuide={dismissGuide}
         onNavigate={navigate}
       />;
     case 'orders': return <OrdersScreen onNavigate={navigate} />;
@@ -57,8 +59,7 @@ function CustomerScreen({ navigation, route, firstGuide, dismissGuide }: NativeS
 }
 
 export function MainApp() {
-  const [firstGuide, setFirstGuide] = useState(true);
-  const dismissGuide = useCallback(() => setFirstGuide(false), []);
+  const { showSignupGuide, dismissSignupGuide } = useAuth();
 
   return (
     <Stack.Navigator initialRouteName="home" screenOptions={{ headerShown: false, animation: 'none' }}>
@@ -67,7 +68,7 @@ export function MainApp() {
           gestureEnabled: screen !== 'order-process' || Boolean(route.params?.orderId),
           animation: screen === 'order-process' && route.params?.orderId ? 'slide_from_right' : 'none',
         })}>
-          {(props) => <CustomerScreen {...props} firstGuide={firstGuide} dismissGuide={dismissGuide} />}
+          {(props) => <CustomerScreen {...props} firstGuide={showSignupGuide} dismissGuide={dismissSignupGuide} />}
         </Stack.Screen>
       ))}
     </Stack.Navigator>

@@ -6,14 +6,13 @@ export function AddressMap({ center, pin, onPinChange }: AddressMapProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [html] = useState(() => createMapHtml(center, pin));
   const { longitude: centerLng, latitude: centerLat } = center;
-  const { longitude: pinLng, latitude: pinLat } = pin;
 
   const syncPosition = useCallback(() => {
     // The sandbox gives srcDoc an opaque origin. Send only map coordinates.
     frame.current?.contentWindow?.postMessage({
-      type: 'addressMapPosition', centerLng, centerLat, pinLng, pinLat,
+      type: 'addressMapPosition', centerLng, centerLat,
     }, '*');
-  }, [centerLng, centerLat, pinLng, pinLat]);
+  }, [centerLng, centerLat]);
   const receiveMapMessage = useEffectEvent((event: MessageEvent<unknown>) => {
     if (event.origin !== 'null' || event.source !== frame.current?.contentWindow || !isMapMessage(event.data)) return;
     if (event.data.type === 'ready') syncPosition();

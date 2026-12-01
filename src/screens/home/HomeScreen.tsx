@@ -91,11 +91,13 @@ function requestFailureMessage(label: string, reason: unknown): string {
 export function HomeScreen({
   initialTab = 'home',
   showGuide = false,
+  onDismissGuide,
   onNavigate,
   initialRewardsSection = 'my',
 }: {
   initialTab?: MainTab;
   showGuide?: boolean;
+  onDismissGuide: () => void;
   onNavigate: (screen: MainScreen, opts?: MainNavigateOptions) => void;
   initialRewardsSection?: 'my' | 'all';
 }) {
@@ -225,6 +227,14 @@ export function HomeScreen({
   const activeTab = initialTab;
   const [guideOpen, setGuideOpen] = useState(showGuide);
   const [guideStep, setGuideStep] = useState(0);
+  const [previousGuideRequest, setPreviousGuideRequest] = useState(showGuide);
+  if (showGuide !== previousGuideRequest) {
+    setPreviousGuideRequest(showGuide);
+    if (showGuide) {
+      setGuideStep(0);
+      setGuideOpen(true);
+    }
+  }
   const [guideRect, setGuideRect] = useState<GuideSpotlight | null>(null);
   const [reduceGuideMotion, setReduceGuideMotion] = useState(true);
   const [guideTransition, setGuideTransition] = useState<{ page: 'home' | 'history'; finished: boolean }>({ page: 'home', finished: true });
@@ -446,12 +456,15 @@ export function HomeScreen({
     setGuideRect(null);
     setGuideOpen(true);
   };
+  const closeGuide = useCallback(() => {
+    setGuideOpen(false);
+    onDismissGuide();
+  }, [onDismissGuide]);
   const guideNext = () => {
-    if (guideStep >= GUIDE_STEPS.length - 1) setGuideOpen(false);
+    if (guideStep >= GUIDE_STEPS.length - 1) closeGuide();
     else setGuideStep(guideStep + 1);
   };
   const guideBack = () => setGuideStep(Math.max(0, guideStep - 1));
-  const closeGuide = useCallback(() => setGuideOpen(false), []);
   const guideBlocksHome = Platform.OS === 'android' && focused && guideOpen;
 
   const screen = (

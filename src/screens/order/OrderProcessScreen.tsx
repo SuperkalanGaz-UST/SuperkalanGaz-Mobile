@@ -11,7 +11,7 @@ import { cylinderFor, images } from '@/lib/assets';
 import { PrimaryButton } from '@/components/ui/controls';
 import { BottomSheetModal, Toast } from '@/components/ui/overlays';
 import { CylinderSize, formatPeso, useBranchPricing } from '@/contexts/PricingContext';
-import { useAuth } from '@/contexts/AuthContext';
+import { customerProfileContact, useAuth } from '@/contexts/AuthContext';
 import { apiErrorMessage, apiFetch } from '@/lib/api';
 import { normalizePhMobile } from '@/lib/phMobile';
 import { PH_ADDRESS_AREAS, PH_LOCATION_DATA_VERSION, type PhAddressArea } from '@/lib/phLocations';
@@ -68,7 +68,6 @@ type SavedAddress = {
   landmark?: string;
   contact: string;
   coordinate?: Coordinate;
-  persisted: boolean;
 };
 
 type BranchOption = {
@@ -266,7 +265,6 @@ function savedAddressFromRow(row: CustomerAddressRow): SavedAddress {
     coordinate: row.latitude !== null && row.longitude !== null
       ? { latitude: row.latitude, longitude: row.longitude }
       : undefined,
-    persisted: true,
   };
 }
 
@@ -285,9 +283,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
     metadataText(session?.user.user_metadata?.last_name),
   ].filter(Boolean).join(' ').trim() || metadataText(session?.user.user_metadata?.display_name) || 'Customer';
   const profileAddress = metadataText(session?.user.user_metadata?.address);
-  const profileContact = metadataText(session?.user.user_metadata?.contact_number)
-    || session?.user.phone
-    || '';
+  const profileContact = customerProfileContact(session?.user);
   const customerContact = normalizePhMobile(profileContact) ?? profileContact;
   const initialAddress: SavedAddress | null = useMemo(() => profileAddress
     ? {
@@ -299,7 +295,6 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
         barangay: '',
         street: profileAddress,
         contact: normalizePhMobile(profileContact) ?? '',
-        persisted: false,
       }
     : null, [session?.user.id, profileAddress, profileContact]);
   const products = useMemo(
@@ -312,11 +307,20 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
   const [step, setStep] = useState<Step>(initialOrderId ? 'track' : 'location');
   const [modal, setModal] = useState<ModalKind>('none');
   const [quantities, setQuantities] = useState<Record<string, number>>({});
-  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>(() => initialAddress ? [initialAddress] : []);
+  const [persistedAddresses, setPersistedAddresses] = useState<SavedAddress[]>([]);
+  const savedAddresses = useMemo(() => {
+    if (!initialAddress || persistedAddresses.some(
+      item => cleanAddressPart(item.address).toLowerCase() === cleanAddressPart(initialAddress.address).toLowerCase(),
+    )) return persistedAddresses;
+    // Signup addresses predate the structured address book. Keep the original
+    // selectable unless it is already represented by a saved address.
+    return [...persistedAddresses, initialAddress];
+  }, [initialAddress, persistedAddresses]);
   const [addressesLoading, setAddressesLoading] = useState(Boolean(session?.user.id));
   const [addressSaving, setAddressSaving] = useState(false);
   const addressAreas = PH_ADDRESS_AREAS;
-  const [address, setAddress] = useState<SavedAddress | null>(initialAddress);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const address = savedAddresses.find(item => item.id === selectedAddressId) ?? savedAddresses[0] ?? null;
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [payment, setPayment] = useState<Payment>('cash');
   const [tempPayment, setTempPayment] = useState<Payment>('cash');
@@ -350,7 +354,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
   const mapViewport = useVisibleViewport(mapFullscreen);
   const [mapGeocodeLoading, setMapGeocodeLoading] = useState(false);
   const [locationLoading, setLocationLoading] = useState(false);
-  const [locationMessage, setLocationMessage] = useState('Move the pin or tap the map to adjust it.');
+  const [locationMessage, setLocationMessage] = useState('Move the map or tap a location to adjust the pin.');
   const mapGeocodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mapGeocodeRequest = useRef(0);
   const lastMapGeocodeAt = useRef(0);
@@ -692,10 +696,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
     setAddressesLoading(true);
     void listCustomerAddresses()
       .then((rows) => {
-        if (!active || rows.length === 0) return;
-        const loaded = rows.map(savedAddressFromRow);
-        setSavedAddresses(loaded);
-        setAddress((current) => loaded.find((item) => item.id === current?.id) ?? loaded[0]);
+        if (active) setPersistedAddresses(rows.map(savedAddressFromRow));
       })
       .catch((loadError: unknown) => {
         if (!active) return;
@@ -720,17 +721,22 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
   };
 
   const requestDeviceLocation = async () => {
+    if (mapGeocodeTimer.current) clearTimeout(mapGeocodeTimer.current);
+    const requestId = ++mapGeocodeRequest.current;
+    setMapGeocodeLoading(false);
     setLocationLoading(true);
     setLocationMessage('Finding your current location…');
 
     try {
       const permission = await Location.requestForegroundPermissionsAsync();
+      if (requestId !== mapGeocodeRequest.current) return;
       if (permission.status !== Location.PermissionStatus.GRANTED) {
         setLocationMessage('Location access is off. You can still adjust the pin manually.');
         return;
       }
 
       const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      if (requestId !== mapGeocodeRequest.current) return;
       const nextCoordinate = {
         latitude: current.coords.latitude,
         longitude: current.coords.longitude,
@@ -740,6 +746,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
       setLocationMessage('Location found. Filling address details…');
 
       const [geocoded] = await Location.reverseGeocodeAsync(nextCoordinate);
+      if (requestId !== mapGeocodeRequest.current) return;
       if (!geocoded) {
         setLocationMessage('Pin placed. Enter the address details that could not be detected.');
         return;
@@ -804,9 +811,11 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
         ? `Location found. Add or verify ${missingDetails.join(', ')}.`
         : 'Address details filled. Add your unit number if applicable.');
     } catch {
-      setLocationMessage('We could not get your location. You can adjust the pin manually.');
+      if (requestId === mapGeocodeRequest.current) {
+        setLocationMessage('We could not get your location. You can adjust the pin manually.');
+      }
     } finally {
-      setLocationLoading(false);
+      if (requestId === mapGeocodeRequest.current) setLocationLoading(false);
     }
   };
 
@@ -915,9 +924,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
   const openMapPicker = () => {
     setAddressEntryMode('map');
     setMapFullscreen(true);
-    setLocationMessage(addressPin
-      ? 'Drag the pin to adjust it, then confirm this location.'
-      : 'Drag the pin to the delivery point, then confirm this location.');
+    setLocationMessage('Move the map or tap your delivery point, then confirm this location.');
   };
 
   const confirmMapLocation = () => {
@@ -985,8 +992,9 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
   };
 
   const updateAddressPin = (coordinate: Coordinate) => {
+    setLocationLoading(false);
     setAddressPin(coordinate);
-    if (addressEntryMode === 'map') queueMapReverseGeocode(coordinate);
+    queueMapReverseGeocode(coordinate);
   };
 
   const addressSelectOptions = addressSelectField === 'province'
@@ -1051,20 +1059,21 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
       ...(addressPin ? { latitude: addressPin.latitude, longitude: addressPin.longitude } : {}),
     };
 
+    if (addressesLoading || addressSaving) return;
     setAddressSaving(true);
     try {
-      const existing = savedAddresses.find((savedAddress) => savedAddress.id === editingAddressId);
-      const row = existing?.persisted
+      const existing = persistedAddresses.find((savedAddress) => savedAddress.id === editingAddressId);
+      const row = existing
         ? await updateCustomerAddress(existing.id, input)
         : await createCustomerAddress(input);
       const nextAddress = savedAddressFromRow(row);
 
-      setSavedAddresses((current) => existing?.persisted
+      setPersistedAddresses((current) => existing
         ? current.map((savedAddress) => savedAddress.id === existing.id ? nextAddress : savedAddress)
-        : [...current.filter((savedAddress) => savedAddress.id !== editingAddressId), nextAddress]);
-      setAddress(nextAddress);
+        : [...current, nextAddress]);
+      setSelectedAddressId(nextAddress.id);
       setModal('none');
-      showToast(existing?.persisted ? 'Address updated and saved.' : 'Address saved to your account.');
+      showToast(existing ? 'Address updated and saved.' : 'Address saved to your account.');
     } catch (saveError) {
       showToast(saveError instanceof Error ? saveError.message : 'Could not save this address.');
     } finally {
@@ -1707,7 +1716,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
               const sel = address?.id === a.id;
               return (
                 <View key={a.id} style={styles.addrRow}>
-                  <Pressable style={styles.addrLeft} onPress={() => { setAddress(a); setModal('none'); }}>
+                  <Pressable style={styles.addrLeft} onPress={() => { setSelectedAddressId(a.id); setModal('none'); }}>
                     <Ionicons name={sel ? 'radio-button-on' : 'radio-button-off'} size={18} color={sel ? colors.primary : colors.gray} />
                     <View>
                       <Text style={styles.addrLabel}>{a.label}</Text>
@@ -1772,7 +1781,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
                 />
               </View>
               <View style={[styles.addressMapBottomCard, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-                <Text style={styles.addressMapBottomTitle}>Move the pin to your delivery point</Text>
+                <Text style={styles.addressMapBottomTitle}>Center the map on your delivery point</Text>
                 <Text style={styles.addressMapBottomText}>
                   {mapGeocodeLoading ? 'Looking up the address…' : locationMessage}
                 </Text>
@@ -2022,7 +2031,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
 
               <PrimaryButton
                 label={addressSaving ? 'Saving address…' : 'Save address'}
-                disabled={addressSaving}
+                disabled={addressesLoading || addressSaving}
                 onPress={() => void saveAddress()}
                 style={styles.addressSaveButton}
               />

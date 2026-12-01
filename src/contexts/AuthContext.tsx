@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session } from '@supabase/supabase-js';
 import { apiErrorMessage, apiFetch, apiPublicFetch, subscribeToRiderSessionEnd } from '@/lib/api';
@@ -96,6 +96,12 @@ function mobileRoleFromSession(session: Session | null): MobileRole {
   return typeof role === 'string' ? 'unsupported' : null;
 }
 
+export function customerProfileContact(user: Session['user'] | undefined): string {
+  const contact = user?.user_metadata.contact_number;
+  if (contact === null) return '';
+  return typeof contact === 'string' ? contact.trim() : user?.phone ?? '';
+}
+
 function isActiveSession(session: Session): boolean {
   return String(session.user.app_metadata.status ?? '').toLowerCase() === 'active';
 }
@@ -169,6 +175,8 @@ interface AuthContextValue {
   /** Reload the signed-in customer's latest Auth profile metadata. */
   refreshProfile: () => Promise<{ error: string | null }>;
   updateProfile: (input: ProfileUpdateInput) => Promise<{ error: string | null }>;
+  showSignupGuide: boolean;
+  dismissSignupGuide: () => void;
   signOut: () => Promise<void>;
 }
 
@@ -179,6 +187,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [accountType, setAccountType] = useState<AccountType | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [riderSessionNotice, setRiderSessionNotice] = useState('');
+  const [signupGuideUserId, setSignupGuideUserId] = useState<string | null>(null);
+  const dismissSignupGuide = useCallback(() => setSignupGuideUserId(null), []);
   const passwordRecoveryRef = useRef(false);
   const riderSessionEnded = useRef(false);
 
@@ -230,6 +240,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (event === 'SIGNED_OUT') {
+        setSignupGuideUserId(null);
         passwordRecoveryRef.current = false;
         void AsyncStorage.removeItem(PASSWORD_RECOVERY_KEY);
         setSession(null);
@@ -249,12 +260,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(() => {
+    const refreshProfile = async (): Promise<{ error: string | null }> => {
+      if (!session?.user) return { error: 'No signed-in customer found' };
+      try {
+        // Auth persists the refreshed session and notifies the listener above.
+        const { data, error } = await supabase.auth.refreshSession();
+        if (error || data.session?.user.id !== session.user.id) {
+          return { error: 'Could not refresh your profile. Try again.' };
+        }
+        return { error: null };
+      } catch {
+        return { error: 'Could not refresh your profile. Try again.' };
+      }
+    };
+
     // The authenticated user's protected claims decide both role and customer
     // track. The login form never asks the user to choose either one.
     const runSignIn = async (
       identifier: string,
       password: string,
       chosenType: AccountType | null,
+      newSignup = false,
     ): Promise<{ error: string | null }> => {
       setAccountType(chosenType);
       if (!chosenType) await AsyncStorage.removeItem(ACCOUNT_TYPE_KEY);
@@ -321,6 +347,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           error: `This account uses the ${serverType === 'household' ? 'Household' : 'Commercial'} track.`,
         };
       }
+      if (newSignup) setSignupGuideUserId(prepared.session.user.id);
       setSession(prepared.session);
       setAccountType(serverType);
       await AsyncStorage.setItem(ACCOUNT_TYPE_KEY, serverType);
@@ -333,6 +360,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accountType,
       initializing,
       riderSessionNotice,
+      showSignupGuide: signupGuideUserId !== null && signupGuideUserId === session?.user.id,
+      dismissSignupGuide,
       signIn: async (identifier, password) => {
         const value = identifier.trim();
         if (value.includes('@')) {
@@ -394,7 +423,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
           const signedIn = await runSignIn(
             input.email.trim().toLowerCase(), input.password,
-            input.accountType,
+            input.accountType, true,
           );
           return { error: signedIn.error, needsConfirmation: false };
         } catch (err) {
@@ -417,6 +446,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         const prepared = await ensureCustomerSession(verifiedSession);
         if (!prepared.error) {
+          setSignupGuideUserId(prepared.session.user.id);
           setSession(prepared.session);
           const serverType = accountTypeFromSession(prepared.session);
           if (serverType) {
@@ -473,17 +503,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(null);
         return { error: null };
       },
-      refreshProfile: async () => {
-        if (!session?.user) return { error: 'No signed-in customer found' };
-
-        const { data, error } = await supabase.auth.getUser();
-        if (error) return { error: error.message };
-
-        // getUser validates against Auth and returns current metadata. Preserve
-        // the existing tokens while replacing only the customer user payload.
-        setSession((current) => current ? { ...current, user: data.user } : current);
-        return { error: null };
-      },
+      refreshProfile,
       updateProfile: async (input) => {
         if (!session?.user) return { error: 'No signed-in customer found' };
 
@@ -500,19 +520,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return { error: 'Enter a valid PH mobile number' };
         }
 
-        // Customer-facing profile fields may live in user metadata until the
-        // customer CIM endpoint lands. Authorization claims remain exclusively
-        // in app_metadata and are never written by this client.
-        const { error } = await supabase.auth.updateUser({
-          data: {
-            ...session.user.user_metadata,
-            first_name: firstName,
-            last_name: lastName,
-            address,
-            contact_number: contactNumber,
-          },
-        });
-        return { error: error?.message ?? null };
+        const metadata = session.user.user_metadata;
+        const previousContact = normalizePhMobile(customerProfileContact(session.user));
+        const nameChanged = firstName !== metadata.first_name || lastName !== metadata.last_name;
+        const addressChanged = address !== metadata.address;
+        const contactChanged = contactNumber !== previousContact;
+        const changes = {
+          ...(nameChanged ? { firstName, lastName } : {}),
+          ...(addressChanged ? { address } : {}),
+          ...(contactChanged ? { contactNumber } : {}),
+        };
+        try {
+          if (Object.keys(changes).length === 0) return { error: null };
+          const response = await apiFetch('/customer/profile', {
+            method: 'PATCH',
+            body: JSON.stringify(changes),
+          });
+          if (!response.ok) {
+            const data: unknown = await response.json().catch(() => null);
+            return { error: apiErrorMessage(data, 'Could not save your profile. Try again.') };
+          }
+        } catch {
+          return { error: 'Could not reach the service to save your profile. Try again.' };
+        }
+        const { error } = await refreshProfile();
+        return { error: error ? 'Your changes were saved. Try again to refresh your profile.' : null };
       },
       signOut: async () => {
         // Logout must clear the local session even if the network is down or
@@ -535,6 +567,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // Local cleanup below is the important part of the mobile logout flow.
         }
         passwordRecoveryRef.current = false;
+        setSignupGuideUserId(null);
         setSession(null);
         setAccountType(null);
         try {
@@ -544,7 +577,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       },
     };
-  }, [session, accountType, initializing, riderSessionNotice]);
+  }, [session, accountType, initializing, riderSessionNotice, signupGuideUserId, dismissSignupGuide]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
