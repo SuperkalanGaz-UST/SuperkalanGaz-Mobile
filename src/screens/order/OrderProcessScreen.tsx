@@ -534,6 +534,15 @@ export function OrderProcessScreen({
     }
 
     const controller = new AbortController();
+    const showCylinderSelection = () => {
+      setReorderNotice('Availability could not be confirmed. Review your cylinders before continuing.');
+      setStep('select');
+    };
+    const timeout = setTimeout(() => {
+      controller.abort();
+      showCylinderSelection();
+    }, 10_000);
+
     const checkStock = async () => {
       try {
         const response = await apiFetch(`/service-requests/me/${encodeURIComponent(reorderSource.id)}/reorder-stock`, {
@@ -552,12 +561,16 @@ export function OrderProcessScreen({
         setStep('summary');
       } catch {
         if (controller.signal.aborted) return;
-        setReorderNotice('Availability could not be confirmed. Review your cylinders before continuing.');
-        setStep('select');
+        showCylinderSelection();
+      } finally {
+        clearTimeout(timeout);
       }
     };
     void checkStock();
-    return () => controller.abort();
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
   }, [
     addressesFailed, addressesLoading, branchContextReady, canCheckReorderStock, customerContact, pricesError,
     pricesLoading, reorderAddress, reorderNotice, reorderSource, selectedBranch?.id, step,

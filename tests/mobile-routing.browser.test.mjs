@@ -818,8 +818,14 @@ test('Order again checks the past quantities, uses current prices, and requires 
     } }));
     const checks = [];
     let available = false;
+    let respondToStockCheck = true;
+    let delayedStockResponse;
     await context.route(`**/api/service-requests/me/${oldOrder.id}/reorder-stock`, route => {
       checks.push(route.request().method());
+      if (!respondToStockCheck) {
+        delayedStockResponse = route;
+        return;
+      }
       return route.fulfill({ json: { available } });
     });
 
@@ -846,13 +852,27 @@ test('Order again checks the past quantities, uses current prices, and requires 
     await page.getByRole('button', { name: 'PLACE ORDER' }).click();
     assert.equal((await checkout).postDataJSON().savedAddressId, addressId);
 
+    respondToStockCheck = false;
+    await page.goto(`${baseUrl}/customer/orders`);
+    await showPastOrders();
+    await page.clock.install();
+    const pendingStockCheck = page.waitForRequest(request => request.url().endsWith('/reorder-stock'));
+    await orderAgain.click();
+    await pendingStockCheck;
+    await page.getByText('Preparing your order…', { exact: true }).waitFor();
+    await page.clock.fastForward(11_000);
+    await page.getByText('STEP 2 OF 4', { exact: true }).waitFor();
+    await page.getByText(/Availability could not be confirmed/).waitFor();
+    await delayedStockResponse?.fulfill({ json: { available: true } }).catch(() => {});
+    assert.equal(await page.getByText('STEP 4 OF 4', { exact: true }).count(), 0);
+
     savedAddressAvailable = false;
     await page.goto(`${baseUrl}/customer/orders`);
     await showPastOrders();
     await orderAgain.click();
     await page.getByText('STEP 1 OF 4', { exact: true }).waitFor();
     await page.getByText(/Confirm your delivery address, contact details, and branch/).waitFor();
-    assert.deepEqual(checks, ['GET', 'GET']);
+    assert.deepEqual(checks, ['GET', 'GET', 'GET']);
   } finally { await context.close(); }
 });
 
