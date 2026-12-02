@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AddressMap } from '@/components/maps/AddressMap';
 import { PrimaryButton } from '@/components/ui/controls';
 import { DeliveryRiderHeader } from '@/components/driver/DeliveryRiderChrome';
 import type {
@@ -282,6 +283,20 @@ export function DeliveryRiderDeliveryScreen({
             </View>
             <AssignmentDetails assignment={assignment} />
             <View style={styles.timelineCard}>
+              <Text style={styles.sectionTitle}>Delivery location</Text>
+              {assignment.deliveryPin ? (
+                <View style={styles.destinationMap}>
+                  <AddressMap
+                    key={`${assignment.serviceRequestId}:${assignment.deliveryPin.latitude}:${assignment.deliveryPin.longitude}`}
+                    center={assignment.deliveryPin}
+                    pin={assignment.deliveryPin}
+                  />
+                </View>
+              ) : (
+                <Text style={styles.detailLabel}>No pin saved. Use the customer address above.</Text>
+              )}
+            </View>
+            <View style={styles.timelineCard}>
               <Text style={styles.sectionTitle}>Delivery timeline</Text>
               <TimelineRow label="Requested" value={assignment.requestedAt} complete />
               <TimelineRow label="Dispatched" value={assignment.dispatchedAt} complete />
@@ -391,6 +406,7 @@ const styles = StyleSheet.create({
   referenceNumber: { fontFamily: fonts.bold, fontSize: 20, color: colors.darkNavy, marginTop: 3 },
   activePill: { alignSelf: 'center', paddingHorizontal: 11, paddingVertical: 6, borderRadius: 16, backgroundColor: '#E9F8F2' },
   activePillText: { fontFamily: fonts.semibold, fontSize: 10, color: colors.success },
+  destinationMap: { height: 224, borderRadius: 10, overflow: 'hidden', backgroundColor: colors.redeemPale },
   timelineCard: { gap: 4, borderRadius: 18, padding: 17, backgroundColor: colors.surface },
   timelineRow: { minHeight: 63, flexDirection: 'row', gap: 12 },
   timelineTrack: { width: 24, alignItems: 'center' },

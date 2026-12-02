@@ -12,7 +12,7 @@ import { createMapHtml, isMapMessage, type AddressMapProps } from './addressMapD
  */
 export function AddressMap({ center, pin, onPinChange }: AddressMapProps) {
   const webViewRef = useRef<WebView<unknown>>(null);
-  const [source] = useState(() => ({ html: createMapHtml(center, pin), baseUrl: 'https://openfreemap.org' }));
+  const [source] = useState(() => ({ html: createMapHtml(center, pin, Boolean(onPinChange)), baseUrl: 'https://openfreemap.org' }));
   const [mapError, setMapError] = useState(false);
 
   const { longitude: centerLng, latitude: centerLat } = center;
@@ -37,7 +37,7 @@ export function AddressMap({ center, pin, onPinChange }: AddressMapProps) {
       if (message.type === 'ready') {
         syncMapPosition();
       } else if (message.type === 'pinChange') {
-        onPinChange({ latitude: message.latitude, longitude: message.longitude });
+        onPinChange?.({ latitude: message.latitude, longitude: message.longitude });
       }
     } catch {
       // Ignore messages that do not belong to the coordinate bridge.
@@ -49,7 +49,7 @@ export function AddressMap({ center, pin, onPinChange }: AddressMapProps) {
       <View style={styles.errorState}>
         <Feather name="wifi-off" size={25} color={colors.primary} />
         <Text style={styles.errorTitle}>Map unavailable</Text>
-        <Text style={styles.errorText}>Check your internet connection and reopen this address form.</Text>
+        <Text style={styles.errorText}>{onPinChange ? 'Check your internet connection and reopen this address form.' : 'Use the delivery address above.'}</Text>
       </View>
     );
   }

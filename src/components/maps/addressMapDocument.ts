@@ -6,7 +6,7 @@ type AddressMapCoordinate = {
 export type AddressMapProps = {
   center: AddressMapCoordinate;
   pin: AddressMapCoordinate;
-  onPinChange: (coordinate: AddressMapCoordinate) => void;
+  onPinChange?: (coordinate: AddressMapCoordinate) => void;
 };
 
 type MapMessage =
@@ -15,7 +15,10 @@ type MapMessage =
 
 const OPENFREEMAP_LIBERTY_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 
-export function createMapHtml(center: AddressMapCoordinate, pin: AddressMapCoordinate) {
+export function createMapHtml(center: AddressMapCoordinate, pin: AddressMapCoordinate, editable: boolean) {
+  const message = editable
+    ? 'Map unavailable. Go back to try again or enter the address manually.'
+    : 'Map unavailable. Use the delivery address above.';
   return `<!doctype html>
 <html>
   <head>
@@ -44,7 +47,7 @@ export function createMapHtml(center: AddressMapCoordinate, pin: AddressMapCoord
   </head>
   <body>
     <div id="map"></div>
-    <div id="error" role="status">Map unavailable. Go back to try again or enter the address manually.</div>
+    <div id="error" role="status">${message}</div>
     <script>
       function sendToApp(message) {
         if (window.ReactNativeWebView) {
@@ -90,27 +93,29 @@ export function createMapHtml(center: AddressMapCoordinate, pin: AddressMapCoord
           .addTo(map);
 
         let publishedPin;
-        function publishPin() {
-          const coordinate = map.getCenter();
-          if (publishedPin?.lat === coordinate.lat && publishedPin?.lng === coordinate.lng) return;
-          publishedPin = coordinate;
-          sendToApp({
-            type: 'pinChange',
-            latitude: coordinate.lat,
-            longitude: coordinate.lng
+        if (${editable}) {
+          function publishPin() {
+            const coordinate = map.getCenter();
+            if (publishedPin?.lat === coordinate.lat && publishedPin?.lng === coordinate.lng) return;
+            publishedPin = coordinate;
+            sendToApp({
+              type: 'pinChange',
+              latitude: coordinate.lat,
+              longitude: coordinate.lng
+            });
+          }
+
+          map.on('move', function () {
+            marker.setLngLat(map.getCenter());
+          });
+          map.on('moveend', function (event) {
+            if (event.originalEvent) publishPin();
+          });
+          map.on('click', function (event) {
+            map.jumpTo({ center: event.lngLat });
+            publishPin();
           });
         }
-
-        map.on('move', function () {
-          marker.setLngLat(map.getCenter());
-        });
-        map.on('moveend', function (event) {
-          if (event.originalEvent) publishPin();
-        });
-        map.on('click', function (event) {
-          map.jumpTo({ center: event.lngLat });
-          publishPin();
-        });
 
         const loadTimeout = setTimeout(showMapError, 12000);
         map.on('load', function () {

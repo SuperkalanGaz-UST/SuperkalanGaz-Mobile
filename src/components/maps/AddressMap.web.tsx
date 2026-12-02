@@ -4,7 +4,7 @@ import { createMapHtml, isMapMessage, type AddressMapProps } from './addressMapD
 
 export function AddressMap({ center, pin, onPinChange }: AddressMapProps) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [html] = useState(() => createMapHtml(center, pin));
+  const [html] = useState(() => createMapHtml(center, pin, Boolean(onPinChange)));
   const { longitude: centerLng, latitude: centerLat } = center;
 
   const syncPosition = useCallback(() => {
@@ -17,7 +17,7 @@ export function AddressMap({ center, pin, onPinChange }: AddressMapProps) {
     if (event.origin !== 'null' || event.source !== frame.current?.contentWindow || !isMapMessage(event.data)) return;
     if (event.data.type === 'ready') syncPosition();
     if (event.data.type === 'pinChange') {
-      onPinChange({ latitude: event.data.latitude, longitude: event.data.longitude });
+      onPinChange?.({ latitude: event.data.latitude, longitude: event.data.longitude });
     }
   });
 

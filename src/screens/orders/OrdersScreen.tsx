@@ -222,7 +222,7 @@ export function OrdersScreen({ onNavigate, activeOrdersRef }: {
           )}
         </View>
       </View>
-      <View style={[styles.orderFooter, { height: rateable ? 50 : 30 }]}>
+      <View style={styles.orderFooter}>
         <View>
           <Pressable onPress={() => { setSelectedOrderId(o.id); setSub('details'); }}>
             <Text style={styles.footerLink}>View Order Details</Text>
@@ -235,6 +235,16 @@ export function OrdersScreen({ onNavigate, activeOrdersRef }: {
           </Pressable>
         )}
       </View>
+      {rateable && (
+        <Pressable
+          accessibilityRole="button"
+          style={styles.reorderButton}
+          onPress={() => onNavigate('order-process', { reorderId: o.id })}
+        >
+          <Feather name="rotate-ccw" size={15} color={colors.primary} />
+          <Text style={styles.reorderButtonText}>Order again</Text>
+        </Pressable>
+      )}
     </View>
     );
   };
@@ -416,7 +426,9 @@ const styles = StyleSheet.create({
   retryPaymentText: { fontFamily: fonts.semibold, fontSize: 11, color: '#fff' },
   disabledBtn: { opacity: 0.55 },
   paymentMessage: { marginHorizontal: 20, marginBottom: 12, fontFamily: fonts.medium, fontSize: 12, color: colors.primary },
-  orderFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, backgroundColor: colors.activeFooter },
+  orderFooter: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between', padding: 12, backgroundColor: colors.activeFooter },
+  reorderButton: { minHeight: 44, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  reorderButtonText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.primary },
   footerLink: { fontFamily: fonts.semibold, fontSize: 12, color: colors.heading },
   footerDate: { fontFamily: fonts.medium, fontSize: 10, color: colors.grayText },
   rateBtn: { backgroundColor: colors.primary, borderRadius: radii.card, paddingHorizontal: 12, paddingVertical: 4 },

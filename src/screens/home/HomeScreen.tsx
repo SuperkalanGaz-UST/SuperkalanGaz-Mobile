@@ -18,7 +18,7 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { useAuth } from '@/contexts/AuthContext';
-import { formatPeso, usePricing } from '@/contexts/PricingContext';
+import { CYLINDER_SIZES, formatPeso, usePricing, type CylinderSize } from '@/contexts/PricingContext';
 import { colors } from '@/theme/colors';
 import { fonts } from '@/theme/fonts';
 import { cylinderFor } from '@/lib/assets';
@@ -40,7 +40,7 @@ type NativeView = ComponentRef<typeof View>;
 
 /**
  * Customer Home: integrated loyalty hero, delivery progress, and borderless
- * reorder shelf. The Rewards tab swaps the body for the Rewards surface
+ * cylinder shelf. The Rewards tab swaps the body for the Rewards surface
  * while keeping this header + bottom nav.
  *
  * Greeting, Service Request milestones, and the account's track-specific loyalty
@@ -88,6 +88,8 @@ function requestFailureMessage(label: string, reason: unknown): string {
   return `${label} unavailable. Check the API at ${API_URL}.`;
 }
 
+const CYLINDER_SHELF = [...CYLINDER_SIZES].reverse();
+
 export function HomeScreen({
   initialTab = 'home',
   showGuide = false,
@@ -107,16 +109,12 @@ export function HomeScreen({
   const { accountType, session } = useAuth();
   const { prices, loading: pricesLoading, error: pricesError, refresh: refreshPrices } = usePricing();
   const { refreshing, onRefresh } = usePullToRefresh(refreshPrices);
-  const priceLabel = (cylinderSize: '11kg' | '2.7kg') => {
+  const priceLabel = (cylinderSize: CylinderSize) => {
     const price = prices[cylinderSize];
     if (price !== undefined) return formatPeso(price);
     if (pricesLoading) return 'Loading price…';
     return 'Tap to retry';
   };
-  const orderAgain = [
-    { size: '11 KG', price: priceLabel('11kg') },
-    { size: '2.7 KG', price: priceLabel('2.7kg') },
-  ];
 
   // Fetch real active order from the API
   type ActiveOrderRow = {
@@ -266,8 +264,7 @@ export function HomeScreen({
   const updateScrolledSpotlight = useRef<((offset: number) => void) | null>(null);
   const rewardsRef = useRef<NativeView>(null);
   const activeOrdersRef = useRef<NativeView>(null);
-  const reorderRef = useRef<NativeView>(null);
-  const quickRef = useRef<NativeView>(null);
+  const shopRef = useRef<NativeView>(null);
   const navRef = useRef<NativeView>(null);
   const helpRef = useRef<NativeView>(null);
   const guideTarget = GUIDE_STEPS[guideStep].target;
@@ -316,8 +313,7 @@ export function HomeScreen({
     const target = guideTarget && {
       rewards: rewardsRef,
       'active-orders': activeOrdersRef,
-      reorder: reorderRef,
-      quick: quickRef,
+      shop: shopRef,
       nav: navRef,
       help: helpRef,
     }[guideTarget];
@@ -326,7 +322,7 @@ export function HomeScreen({
     let attempts = 0;
     let previous: GuideRect | null = null;
     let scrollFallback: ReturnType<typeof setTimeout> | undefined;
-    const scrollToTarget = guideTarget === 'reorder' || guideTarget === 'quick';
+    const scrollToTarget = guideTarget === 'shop';
     const isScrollTarget = scrollToTarget || guideTarget === 'rewards' || guideTarget === 'help';
     if (!isScrollTarget && guideTarget !== 'active-orders') {
       scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -678,59 +674,42 @@ export function HomeScreen({
               </>
             ) : null}
 
-            {/* Order again */}
-            <View
-              ref={reorderRef}
-              style={styles.orderAgainSection}
-              collapsable={false}
-            >
-              <Text style={styles.sectionTitle}>Order again</Text>
+            <View ref={shopRef} style={styles.shopSection} collapsable={false}>
+              <Text style={styles.sectionTitle}>Shop cylinders</Text>
               <Text style={styles.pricingNote}>Default prices shown. Your selected branch determines the final price.</Text>
-              <View style={styles.productShelf}>
-                {orderAgain.map((item) => (
-                  <Pressable
-                    key={item.size}
-                    style={styles.product}
-                    onPress={() => {
-                      if (pricesError) {
-                        void refreshPrices();
-                        return;
-                      }
-                      onNavigate('order-process');
-                    }}
-                  >
-                    <Image
-                      source={cylinderFor(item.size)}
-                      style={[
-                        styles.productCylinder,
-                        item.size === '2.7 KG' && styles.productCylinderSmall,
-                      ]}
-                      resizeMode="contain"
-                    />
-                    <Text style={styles.productSize}>{item.size}</Text>
-                    <View style={styles.productPriceRow}>
-                      <Text style={styles.productPrice}>{item.price}</Text>
-                      <Feather name="arrow-right" size={21} color={colors.primary} />
-                    </View>
-                  </Pressable>
-                ))}
-              </View>
+              <ScrollView horizontal contentContainerStyle={styles.productShelf}>
+                {CYLINDER_SHELF.map((size) => {
+                  const label = size.replace('kg', ' KG');
+                  const price = priceLabel(size);
+                  return (
+                    <Pressable
+                      key={size}
+                      accessibilityRole="button"
+                      accessibilityLabel={pricesError ? 'Retry cylinder prices' : `Shop ${label} cylinder, ${price}`}
+                      style={styles.product}
+                      onPress={() => {
+                        if (pricesError) {
+                          void refreshPrices();
+                          return;
+                        }
+                        onNavigate('order-process', { cylinder: size });
+                      }}
+                    >
+                      <Image
+                        source={cylinderFor(size)}
+                        style={[styles.productCylinder, size === '2.7kg' && styles.productCylinderSmall]}
+                        resizeMode="contain"
+                      />
+                      <Text style={styles.productSize}>{label}</Text>
+                      <View style={styles.productPriceRow}>
+                        <Text style={styles.productPrice}>{price}</Text>
+                        <Feather name="arrow-right" size={17} color={colors.primary} />
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             </View>
-
-            <View style={styles.divider} />
-
-            {/* Quick order */}
-            <Pressable
-              ref={quickRef}
-              style={styles.quickOrder}
-              onPress={() => onNavigate('order-process')}
-            >
-              <View style={styles.quickIcon}>
-                <Feather name="zap" size={22} color={colors.primary} fill={colors.primary} />
-              </View>
-              <Text style={styles.quickLabel}>Quick order</Text>
-              <Feather name="arrow-right" size={24} color={colors.primary} />
-            </Pressable>
           </View>
         </ScrollView>
       )}
@@ -907,10 +886,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.dividerStrong,
     marginVertical: 10,
   },
-  orderAgainSection: { minHeight: 142 },
+  shopSection: { minHeight: 142 },
   pricingNote: { fontFamily: fonts.regular, fontSize: 11, lineHeight: 17, color: colors.grayText, marginBottom: 10 },
-  productShelf: { flexDirection: 'row', justifyContent: 'space-around', gap: 22 },
-  product: { flex: 1, alignItems: 'center' },
+  productShelf: { gap: 12, paddingBottom: 10 },
+  product: { minWidth: 106, alignItems: 'center' },
   productCylinder: { width: 70, height: 98 },
   productCylinderSmall: { width: 62, height: 98 },
   productSize: { fontFamily: fonts.semibold, fontSize: 14, color: colors.heading },
@@ -923,19 +902,4 @@ const styles = StyleSheet.create({
   },
   productPrice: { fontFamily: fonts.medium, fontSize: 14, color: colors.primary },
 
-  quickOrder: {
-    minHeight: 50,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  quickIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: colors.primaryTint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quickLabel: { flex: 1, fontFamily: fonts.semibold, fontSize: 14, color: colors.primary },
 });
