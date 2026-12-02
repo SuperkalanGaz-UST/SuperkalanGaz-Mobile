@@ -1,3 +1,4 @@
+import type { CylinderSize } from '@/contexts/PricingContext';
 import type { AccountType } from '@/contexts/AuthContext';
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
@@ -35,6 +36,8 @@ export type ProfileSection = 'personal' | 'preferences';
 
 export interface MainNavigateOptions {
   orderId?: string;
+  cylinder?: CylinderSize;
+  reorderId?: string;
   tab?: MainTab;
   showGuide?: boolean;
   profileSection?: ProfileSection;

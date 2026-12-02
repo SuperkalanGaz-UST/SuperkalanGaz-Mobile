@@ -21,7 +21,7 @@ import { fonts } from '@/theme/fonts';
 import { Mascot, type MascotPose } from './Mascot';
 
 export type GuideRect = { x: number; y: number; width: number; height: number };
-type GuideTarget = 'rewards' | 'active-orders' | 'reorder' | 'quick' | 'nav' | 'help';
+type GuideTarget = 'rewards' | 'active-orders' | 'shop' | 'nav' | 'help';
 export type GuideSpotlight = GuideRect & { target: GuideTarget };
 
 type Step = { pose: MascotPose; title: string; body: string; target: GuideTarget | null };
@@ -29,8 +29,7 @@ export const GUIDE_STEPS: readonly Step[] = [
   { pose: 'thumbs-up', title: 'Hi! Welcome to Superkalan Gaz App', body: "I'm here to guide you in this app, let me show you some cool things here that will help you.", target: null },
   { pose: 'celebrating', title: 'Loyalty Rewards', body: 'Track your current loyalty progress and open the rewards available for your account type.', target: 'rewards' },
   { pose: 'wink-and-point', title: 'Active Orders', body: 'Open History and choose Active Orders to check the status of your current deliveries.', target: 'active-orders' },
-  { pose: 'thumbs-up-smile', title: 'Ordering Again?', body: 'Choose a cylinder from Order again to start a new order.', target: 'reorder' },
-  { pose: 'confident', title: 'Quick Order', body: 'Quick orders can be viewed also here! You can choose from a wide variety of high-quality gas tanks.', target: 'quick' },
+  { pose: 'thumbs-up-smile', title: 'Shop cylinders', body: 'Swipe to see all cylinder sizes, then tap one to start an order. To repeat a completed order, use Order again in History → Past Orders.', target: 'shop' },
   { pose: 'wink-and-point', title: 'Navigate with Ease!', body: 'Use the bar to open Home, Rewards, Order, History, or More.', target: 'nav' },
   { pose: 'thinking', title: 'Need Help?', body: 'Tap the question mark on Home or open More → App Guide to revisit this tour.', target: 'help' },
 ];

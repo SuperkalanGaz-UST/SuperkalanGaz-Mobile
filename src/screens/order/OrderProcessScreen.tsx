@@ -10,7 +10,7 @@ import { cardShadow, radii } from '@/theme/metrics';
 import { cylinderFor, images } from '@/lib/assets';
 import { PrimaryButton } from '@/components/ui/controls';
 import { BottomSheetModal, Toast } from '@/components/ui/overlays';
-import { CylinderSize, formatPeso, useBranchPricing } from '@/contexts/PricingContext';
+import { CYLINDER_SIZES, type CylinderSize, formatPeso, useBranchPricing } from '@/contexts/PricingContext';
 import { customerProfileContact, useAuth } from '@/contexts/AuthContext';
 import { apiErrorMessage, apiFetch } from '@/lib/api';
 import { normalizePhMobile } from '@/lib/phMobile';
@@ -28,6 +28,7 @@ import {
 import { CYLINDER_POINTS } from '@/lib/cylinderPoints';
 import { loadReviewedOrderIds, OrderFeedbackModal } from '@/screens/orders/OrderFeedbackModal';
 import { orderProgress } from '@/lib/orderProgress';
+import { serviceRequestItems, type ServiceRequestCylinderFields } from '@/lib/serviceRequestItems';
 import { OrderProgressTracker } from '@/components/orders/OrderProgressTracker';
 
 /**
@@ -39,7 +40,7 @@ import { OrderProgressTracker } from '@/components/orders/OrderProgressTracker';
  * Pricing comes from the shared SRD catalog. ETA and tracking remain Figma mock
  * data until their SRD endpoints are wired. Never show live rider GPS.
  */
-type Step = 'location' | 'select' | 'schedule' | 'summary' | 'track';
+type Step = 'prepare' | 'location' | 'select' | 'schedule' | 'summary' | 'track';
 type ModalKind = 'none' | 'selectAddress' | 'editAddress' | 'confirmed' | 'sched' | 'payment';
 type Payment = 'paymongo' | 'cash';
 type PaymentStatus = 'Unpaid' | 'Pending' | 'Paid';
@@ -78,7 +79,7 @@ type BranchOption = {
   nearest: boolean;
 };
 
-type OrderRow = {
+type OrderRow = ServiceRequestCylinderFields & {
   id: string;
   branch_id: string;
   branch_name?: string | null;
@@ -86,8 +87,6 @@ type OrderRow = {
   customer_name: string;
   customer_contact: string;
   delivery_address: string;
-  cylinder_size: string;
-  quantity: number;
   special_instructions: string | null;
   requested_at: string;
   dispatched_at: string | null;
@@ -251,6 +250,10 @@ function metadataText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function sameDeliveryAddress(first: string, second: string) {
+  return cleanAddressPart(first).toLowerCase() === cleanAddressPart(second).toLowerCase();
+}
+
 function savedAddressFromRow(row: CustomerAddressRow): SavedAddress {
   return {
     id: row.id,
@@ -268,14 +271,18 @@ function savedAddressFromRow(row: CustomerAddressRow): SavedAddress {
   };
 }
 
-export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, onCloseTracking }: {
+export function OrderProcessScreen({
+  onNavigate, initialOrderId, initialCylinder, reorderId, onOrderPlaced, onCloseTracking,
+}: {
   onNavigate: (screen: MainScreen, opts?: { tab?: MainTab }) => void;
   initialOrderId?: string;
+  initialCylinder?: CylinderSize;
+  reorderId?: string;
   onOrderPlaced: (orderId: string) => void;
   onCloseTracking: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const { session } = useAuth();
+  const { session, accountType } = useAuth();
   const [selectedBranch, setSelectedBranch] = useState<BranchOption | null>(null);
   const { prices, inStock, loading: pricesLoading, error: pricesError, refresh: refreshPrices } = useBranchPricing(selectedBranch?.id ?? null);
   const customerName = [
@@ -304,13 +311,19 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
     }),
     [prices, inStock],
   );
-  const [step, setStep] = useState<Step>(initialOrderId ? 'track' : 'location');
+  const [step, setStep] = useState<Step>(initialOrderId ? 'track' : reorderId ? 'prepare' : 'location');
+  const [reorderSource, setReorderSource] = useState<OrderRow | null>(null);
+  const [reorderNotice, setReorderNotice] = useState('');
+  const [addressReload, setAddressReload] = useState(0);
+  const [addressesFailed, setAddressesFailed] = useState(false);
   const [modal, setModal] = useState<ModalKind>('none');
-  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [quantities, setQuantities] = useState<Partial<Record<CylinderSize, number>>>(
+    initialCylinder ? { [initialCylinder]: 1 } : {},
+  );
   const [persistedAddresses, setPersistedAddresses] = useState<SavedAddress[]>([]);
   const savedAddresses = useMemo(() => {
     if (!initialAddress || persistedAddresses.some(
-      item => cleanAddressPart(item.address).toLowerCase() === cleanAddressPart(initialAddress.address).toLowerCase(),
+      item => sameDeliveryAddress(item.address, initialAddress.address),
     )) return persistedAddresses;
     // Signup addresses predate the structured address book. Keep the original
     // selectable unless it is already represented by a saved address.
@@ -320,8 +333,22 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
   const [addressSaving, setAddressSaving] = useState(false);
   const addressAreas = PH_ADDRESS_AREAS;
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
-  const address = savedAddresses.find(item => item.id === selectedAddressId) ?? savedAddresses[0] ?? null;
+  const matchingReorderAddresses = reorderSource
+    ? savedAddresses.filter(item => sameDeliveryAddress(item.address, reorderSource.delivery_address))
+    : [];
+  const reorderAddress = matchingReorderAddresses.length === 1 ? matchingReorderAddresses[0] : null;
+  const address = savedAddresses.find(item => item.id === selectedAddressId)
+    ?? reorderAddress
+    ?? savedAddresses[0]
+    ?? null;
   const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [loadedBranchContext, setLoadedBranchContext] = useState<{
+    address: SavedAddress | null;
+    preferredBranchId: string | undefined;
+  } | null>(null);
+  const preferredBranchId = reorderSource?.branch_id;
+  const branchContextReady = loadedBranchContext?.address === address
+    && loadedBranchContext.preferredBranchId === preferredBranchId;
   const [payment, setPayment] = useState<Payment>('cash');
   const [tempPayment, setTempPayment] = useState<Payment>('cash');
   const [delivered, setDelivered] = useState(false);
@@ -415,52 +442,139 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
     return () => { active = false; clearInterval(interval); };
   }, [step, currentOrder?.id, initialOrderId]);
 
-  const loadBranchesForAddress = async (nextAddress: SavedAddress | null) => {
-    try {
-      const res = await apiFetch('/branches/public');
-      const data = await res.json();
-
-      if (!res.ok) {
-        setBranches([]);
-        setSelectedBranch(null);
-        return;
+  useEffect(() => {
+    const controller = new AbortController();
+    const loadBranches = async () => {
+      let nextBranches: BranchOption[] = [];
+      try {
+        const res = await apiFetch('/branches/public', { signal: controller.signal });
+        if (!res.ok) throw new Error('Could not load branches');
+        const data = await res.json();
+        const rows = Array.isArray(data.branches)
+          ? (data.branches as Array<{ id: string; name: string; province: string | null; city: string | null; address: string | null }>)
+          : [];
+        nextBranches = rows.filter(branch => branchMatchesCustomerLocation(branch, address))
+          .map((branch, index) => ({
+            id: branch.id,
+            name: branch.name,
+            distance: branch.city || branch.province || branch.address || 'Nearby branch',
+            hours: branch.address || 'Open daily',
+            nearest: index === 0,
+          }));
+      } catch {
+        // The location step reports when no matching branches are available.
       }
-
-      const rows = Array.isArray(data.branches)
-        ? (data.branches as Array<{ id: string; name: string; province: string | null; city: string | null; address: string | null; }>)
-        : [];
-
-      const matchingRows = nextAddress
-        ? rows.filter((branch) => {
-            return branchMatchesCustomerLocation(branch, nextAddress);
-          })
-        : rows;
-
-      const nextBranches = matchingRows.map((branch, index) => ({
-        id: branch.id,
-        name: branch.name,
-        distance: branch.city || branch.province || branch.address || 'Nearby branch',
-        hours: branch.address ? branch.address : 'Open daily',
-        nearest: index === 0,
-      }));
-
+      if (controller.signal.aborted) return;
       setBranches(nextBranches);
-      setSelectedBranch((current) => {
-        if (nextBranches.length === 0) return null;
-        if (current && nextBranches.some((branch) => branch.id === current.id)) {
-          return current;
-        }
-        return nextBranches[0];
-      });
-    } catch {
-      setBranches([]);
-      setSelectedBranch(null);
-    }
-  };
+      setSelectedBranch(current =>
+        nextBranches.find(branch => branch.id === preferredBranchId)
+          ?? nextBranches.find(branch => branch.id === current?.id)
+          ?? nextBranches[0]
+          ?? null,
+      );
+      setLoadedBranchContext({ address, preferredBranchId });
+    };
+    void loadBranches();
+    return () => controller.abort();
+  }, [address, preferredBranchId]);
 
   useEffect(() => {
-    void loadBranchesForAddress(address);
-  }, [address]);
+    if (!reorderId || initialOrderId) return;
+    const controller = new AbortController();
+    const loadReorder = async () => {
+      try {
+        const response = await apiFetch('/service-requests/me', { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) throw new Error('Could not load past orders');
+        const data: { serviceRequests?: OrderRow[] } = await response.json();
+        const order = data.serviceRequests?.find(row => row.id === reorderId
+          && (row.status === 'Delivered' || row.status === 'Completed'));
+        if (!order) throw new Error('Past order unavailable');
+        if (controller.signal.aborted) return;
+
+        const nextQuantities: Partial<Record<CylinderSize, number>> = {};
+        let needsItemReview = false;
+        for (const item of serviceRequestItems(order)) {
+          const size = CYLINDER_SIZES.find(key => key === item.cylinder_size.toLowerCase().replace(/\s/g, ''));
+          if (!size || !Number.isInteger(item.quantity) || item.quantity <= 0 || nextQuantities[size]) {
+            needsItemReview = true;
+            continue;
+          }
+          nextQuantities[size] = item.quantity;
+        }
+        setQuantities(nextQuantities);
+        if (needsItemReview) setReorderNotice('Review the cylinder sizes and quantities from your past order.');
+        setReorderSource(order);
+      } catch {
+        if (controller.signal.aborted) return;
+        setReorderNotice('This past order could not be loaded. You can start a new order below.');
+        setStep('location');
+      }
+    };
+    void loadReorder();
+    return () => controller.abort();
+  }, [initialOrderId, reorderId]);
+
+  const canCheckReorderStock = CYLINDER_SIZES.some(size => (quantities[size] ?? 0) > 0)
+    && CYLINDER_SIZES.every(size => !quantities[size] || (prices[size] !== undefined && inStock[size]));
+
+  useEffect(() => {
+    if (step !== 'prepare' || !reorderSource || addressesLoading || !branchContextReady) return;
+
+    if (!reorderAddress || addressesFailed || selectedBranch?.id !== reorderSource.branch_id
+      || !normalizePhMobile(customerContact)) {
+      setReorderNotice('Confirm your delivery address, contact details, and branch for this order.');
+      setStep('location');
+      return;
+    }
+
+    if (pricesLoading) return;
+    if (pricesError || reorderNotice || !canCheckReorderStock) {
+      setStep('select');
+      return;
+    }
+
+    const controller = new AbortController();
+    const showCylinderSelection = () => {
+      setReorderNotice('Availability could not be confirmed. Review your cylinders before continuing.');
+      setStep('select');
+    };
+    const timeout = setTimeout(() => {
+      controller.abort();
+      showCylinderSelection();
+    }, 10_000);
+
+    const checkStock = async () => {
+      try {
+        const response = await apiFetch(`/service-requests/me/${encodeURIComponent(reorderSource.id)}/reorder-stock`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Could not confirm cylinder availability');
+        const data: { available: boolean } = await response.json();
+        if (controller.signal.aborted) return;
+        if (data.available !== true) {
+          setReorderNotice('The branch cannot fill the previous quantities. Adjust your cylinders to continue.');
+          setStep('select');
+          return;
+        }
+        setDeliverySchedule('now');
+        setStep('summary');
+      } catch {
+        if (controller.signal.aborted) return;
+        showCylinderSelection();
+      } finally {
+        clearTimeout(timeout);
+      }
+    };
+    void checkStock();
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [
+    addressesFailed, addressesLoading, branchContextReady, canCheckReorderStock, customerContact, pricesError,
+    pricesLoading, reorderAddress, reorderNotice, reorderSource, selectedBranch?.id, step,
+  ]);
 
   const selectedProducts = products
     .map((selectedProduct) => ({
@@ -610,6 +724,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
         customerName,
         customerContact: normalizedContact,
         deliveryAddress: address.address,
+        ...(address.id.startsWith('profile-') ? {} : { savedAddressId: address.id }),
         items: selectedProducts.map(({ product, quantity }) => ({ cylinderSize: product.id, quantity })),
         paymentMethod: payment === 'paymongo' ? 'PayMongo' : 'Cash on Delivery',
       };
@@ -618,6 +733,12 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
         body: JSON.stringify(payload),
       });
       const data = await response.json();
+      if (response.status === 422) {
+        setAddressReload(current => current + 1);
+        setStep('location');
+        showToast(apiErrorMessage(data, 'Choose your delivery address again.'));
+        return;
+      }
       if (response.status === 409) {
         showToast(apiErrorMessage(data, 'Branch stock changed. Review your cylinder quantities.'));
         setStep('select');
@@ -680,7 +801,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
   const canContinueFromSchedule = deliverySchedule === 'now'
     || (deliverySchedule === 'later' && Boolean(scheduledTime) && hasValidScheduledDate);
   const canPlaceOrder = Boolean(currentOrder) || (canContinueFromSchedule && canOrderSelected);
-  const canContinueFromLocation = Boolean(address && selectedBranch);
+  const canContinueFromLocation = Boolean(address && selectedBranch && branchContextReady && !addressesLoading);
 
   useEffect(() => {
     let active = true;
@@ -694,12 +815,14 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
     }
 
     setAddressesLoading(true);
+    setAddressesFailed(false);
     void listCustomerAddresses()
       .then((rows) => {
         if (active) setPersistedAddresses(rows.map(savedAddressFromRow));
       })
       .catch((loadError: unknown) => {
         if (!active) return;
+        setAddressesFailed(true);
         setToast(loadError instanceof Error ? loadError.message : 'Could not load saved addresses.');
         setTimeout(() => { if (active) setToast(''); }, 2500);
       })
@@ -707,6 +830,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
 
     return () => { active = false; };
   }, [
+    addressReload,
     session?.user.id,
     session?.user.app_metadata.role,
     session?.user.app_metadata.status,
@@ -1141,6 +1265,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
 
         <Text style={styles.locationTitle}>Where should we deliver?</Text>
         <Text style={styles.locationSubtitle}>Choose your address and nearest branch.</Text>
+        {reorderNotice ? <Text accessibilityRole="alert" style={styles.catalogErrorText}>{reorderNotice}</Text> : null}
 
         <Text style={styles.locationSectionLabel}>DELIVERY ADDRESS</Text>
         {address ? (
@@ -1242,7 +1367,10 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
           label="Choose cylinders"
           style={styles.locationContinueButton}
           disabled={!canContinueFromLocation}
-          onPress={() => setStep('select')}
+          onPress={() => {
+            setReorderNotice('');
+            setStep('select');
+          }}
         />
         <Text style={styles.locationReassurance}>
           {canContinueFromLocation ? 'You can change this before checkout.' : 'Select an address and an available branch to continue.'}
@@ -1262,6 +1390,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
         <View style={styles.progressTrack}><View style={[styles.progressFill, { width: '50%' }]} /></View>
         <Text style={styles.selectTitle}>Build your order</Text>
         <Text style={styles.selectSubtitle}>Add one or more cylinder sizes.</Text>
+        {reorderNotice ? <Text accessibilityRole="alert" style={styles.catalogErrorText}>{reorderNotice}</Text> : null}
 
         <View style={styles.productList}>
           {pricesLoading && <ActivityIndicator color={colors.primary} style={styles.catalogLoading} />}
@@ -1480,7 +1609,14 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
       <Text style={styles.stepCounter}>STEP 4 OF 4</Text>
       <View style={styles.progressTrack}><View style={[styles.progressFill, { width: '100%' }]} /></View>
 
-      <Text style={styles.sumSection}>Order Summary</Text>
+      <View style={styles.sumSectionRow}>
+        <Text style={[styles.sumSection, styles.sumSectionInRow]}>Order Summary</Text>
+        {reorderId && !currentOrder ? (
+          <Pressable accessibilityRole="button" onPress={() => setStep('select')}>
+            <Text style={styles.miniLink}>Edit cylinders</Text>
+          </Pressable>
+        ) : null}
+      </View>
       <View style={styles.sumProducts}>
         {selectedProducts.map(({ product: selectedProduct, quantity }) => (
           <View key={selectedProduct.id} style={styles.sumProduct}>
@@ -1551,7 +1687,9 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
 
       <Text style={styles.sumSection}>Cost & Loyalty Rewards</Text>
       {summaryRow('Estimated Cost:', `₱ ${total.toLocaleString()}`)}
-      {summaryRow('Loyalty Points:', `+${estimatedLoyaltyPoints} pts`, colors.greenBright)}
+      {accountType === 'commercial'
+        ? summaryRow('Commercial 30+1:', '+1 qualifying purchase after delivery', colors.greenBright)
+        : summaryRow('Loyalty Points:', `+${estimatedLoyaltyPoints} pts`, colors.greenBright)}
       <View style={styles.hair} />
 
       <Pressable
@@ -1674,6 +1812,7 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
           style={styles.headerBack}
           onPress={() => {
             if (step === 'track' || currentOrder) onCloseTracking();
+            else if (step === 'prepare' || (step === 'location' && reorderId)) onCloseTracking();
             else if (step === 'location') onNavigate('home', { tab: 'home' });
             else if (step === 'select') setStep('location');
             else if (step === 'schedule') setStep('select');
@@ -1686,7 +1825,12 @@ export function OrderProcessScreen({ onNavigate, initialOrderId, onOrderPlaced, 
         <View style={styles.headerSpacer} />
       </View>
 
-      {step === 'location' ? (
+      {step === 'prepare' ? (
+        <View style={styles.preparingOrder}>
+          <ActivityIndicator color={colors.primary} />
+          <Text accessibilityLiveRegion="polite" style={styles.locationSubtitle}>Preparing your order…</Text>
+        </View>
+      ) : step === 'location' ? (
         renderLocation()
       ) : step === 'select' ? (
         renderSelect()
@@ -2393,6 +2537,7 @@ const styles = StyleSheet.create({
   productUnavailableText: { color: colors.textMuted },
   catalogLoading: { paddingVertical: 28 },
   catalogError: { alignItems: 'center', borderRadius: radii.card, backgroundColor: '#FEF2F2', padding: 20 },
+  preparingOrder: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 8 },
   catalogErrorText: { textAlign: 'center', fontFamily: fonts.medium, fontSize: 13, color: '#B42318' },
   catalogRetry: { marginTop: 6, fontFamily: fonts.semibold, fontSize: 13, color: colors.primary },
   addProductButton: { minWidth: 66, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 },

@@ -25,6 +25,7 @@ export interface DeliveryAssignment {
   srCode: string;
   customerName: string;
   deliveryAddress: string;
+  deliveryPin?: { latitude: number; longitude: number } | null;
   cylinderSize: string;
   quantity: number;
   items?: ServiceRequestItem[];
@@ -36,7 +37,7 @@ export interface DeliveryAssignment {
 export interface DeliveryOffer {
   offerId: string;
   expiresAt: string;
-  assignment: Omit<DeliveryAssignment, 'dispatchedAt' | 'inTransitAt'>;
+  assignment: Omit<DeliveryAssignment, 'dispatchedAt' | 'inTransitAt' | 'deliveryPin'>;
 }
 
 export interface DeliveryRiderDashboard {

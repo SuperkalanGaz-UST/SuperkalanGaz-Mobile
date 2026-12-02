@@ -309,7 +309,7 @@ test('Commercial Customer guide dims the bottom navigation and restores the whit
     await guide.getByRole('button', { name: 'Close guide' }).click();
     await guide.waitFor({ state: 'detached' });
     await page.getByText('Commercial reward', { exact: true }).waitFor();
-    await page.getByText('Quick order', { exact: true }).waitFor();
+    await page.getByText('Shop cylinders', { exact: true }).waitFor();
 
     const screenshot = await page.screenshot({ scale: 'css' });
     const readPixels = async (png, coords) => page.evaluate(async ({ png, coords }) => {
@@ -324,9 +324,9 @@ test('Commercial Customer guide dims the bottom navigation and restores the whit
       return coords.map(([x, y]) => Array.from(drawing.getImageData(x, y, 1, 1).data).slice(0, 3));
     }, { png: png.toString('base64'), coords });
     const pixels = await readPixels(screenshot, [[376, 70], [376, 750], [376, 800]]);
-    const [hero, belowQuickOrder, aboveNavigation] = pixels;
+    const [hero, belowCylinderShelf, aboveNavigation] = pixels;
     assert.ok(hero[2] > hero[0], 'The hero keeps its blue background');
-    assert.deepEqual(belowQuickOrder, [255, 255, 255], 'The area below Quick order is white');
+    assert.deepEqual(belowCylinderShelf, [255, 255, 255], 'The area below the cylinder shelf is white');
     assert.deepEqual(aboveNavigation, [255, 255, 255], 'The white background reaches the bottom navigation');
     const bottomPixels = [[50, 865], [376, 891]];
     const dimmed = await readPixels(guideScreenshot, bottomPixels);
@@ -361,17 +361,12 @@ test('customer guide highlights Active Orders in History without requiring an or
     }, await activeTab.elementHandle());
     await next.click();
     await page.waitForFunction(() => Number(document.querySelector('[data-testid="app-guide-spotlight"]').getAttribute('height')) > 150);
-    await card.getByText('Ordering Again?', { exact: true }).waitFor();
+    await card.getByText('Shop cylinders', { exact: true }).waitFor();
     assert.equal(await mascot.count(), 1);
     assert.ok(await mascot.locator('svg path').count() > 100);
     const reorderHole = await spotlight.boundingBox();
     assert.ok(reorderHole.y + reorderHole.height < (await mascot.boundingBox()).y);
 
-    await next.click();
-    await page.waitForFunction(() => {
-      const { y, height } = document.querySelector('[data-testid="app-guide-spotlight"]').getBoundingClientRect();
-      return y < 40 && height > 0 && height < 75;
-    });
     await spotlight.evaluate(element => {
       globalThis.guideFrames = [];
       new MutationObserver(() => {
@@ -400,9 +395,7 @@ test('customer guide highlights Active Orders in History without requiring an or
     await back.click();
     await card.getByText('Navigate with Ease!', { exact: true }).waitFor();
     await back.click();
-    await card.getByText('Quick Order', { exact: true }).waitFor();
-    await back.click();
-    await card.getByText('Ordering Again?', { exact: true }).waitFor();
+    await card.getByText('Shop cylinders', { exact: true }).waitFor();
     await back.click();
     await activeTab.waitFor();
     await page.getByRole('button', { name: 'Close guide' }).click();
@@ -425,24 +418,15 @@ test('customer guide highlights Active Orders in History without requiring an or
   } finally { await context.close(); }
 });
 
-test('Quick Order spotlight follows the row when scrolling finishes after measurement', { timeout: 15_000 }, async () => {
+test('the Shop cylinders spotlight follows the shelf after a delayed scroll', { timeout: 15_000 }, async () => {
   const { context, page } = await newContext(sessionFor('customer'), {
-    viewport: { width: 393, height: 852 },
+    viewport: { width: 393, height: 600 },
   });
   try {
     await page.goto(`${baseUrl}/customer/home?showGuide=true`);
     const next = page.getByRole('button', { name: 'NEXT', exact: true });
-    const spotlight = page.getByTestId('app-guide-spotlight');
-    for (let step = 0; step < 3; step++) await next.click();
-    await page.getByText('Ordering Again?', { exact: true }).waitFor();
-    const row = page.getByText('Quick order', { exact: true }).locator('..');
-    await page.waitForFunction(element => {
-      const hole = document.querySelector('[data-testid="app-guide-spotlight"]').getBoundingClientRect();
-      return hole.height > 150 && hole.top < 35 && element.getBoundingClientRect().top > 200;
-    }, await row.elementHandle());
-
-    // Delay the real scroll command so layout reads can repeat the old bounds.
-    await row.evaluate(element => {
+    const shelf = page.getByText('Shop cylinders', { exact: true }).first().locator('..');
+    await shelf.evaluate(element => {
       let scrollView = element.parentElement;
       while (scrollView && !['auto', 'scroll'].includes(getComputedStyle(scrollView).overflowY)) {
         scrollView = scrollView.parentElement;
@@ -451,29 +435,17 @@ test('Quick Order spotlight follows the row when scrolling finishes after measur
       const scroll = scrollView.scroll.bind(scrollView);
       scrollView.scroll = options => setTimeout(() => scroll(options), 180);
     });
+    for (let step = 0; step < 3; step++) await next.click();
 
-    async function expectQuickOrderSpotlight() {
-      const target = await row.elementHandle();
-      await page.waitForFunction(element => element.getBoundingClientRect().top < 60, target);
-      try {
-        await page.waitForFunction(element => {
-          const bounds = element.getBoundingClientRect();
-          const hole = document.querySelector('[data-testid="app-guide-spotlight"]').getBoundingClientRect();
-          return Math.abs(hole.top - bounds.top + 6) < 2 && Math.abs(hole.bottom - bounds.bottom - 6) < 2;
-        }, target, { timeout: 2_500 });
-      } catch (error) {
-        throw new Error(`Quick Order row y=${(await row.boundingBox()).y}, spotlight y=${(await spotlight.boundingBox()).y}`, { cause: error });
-      }
-    }
-
-    await next.click();
-    await expectQuickOrderSpotlight();
-    assert.ok(await page.getByTestId('mascot-confident').locator('svg path').count() > 100);
-    await next.click();
-    assert.ok(await page.getByTestId('mascot-wink-and-point').locator('svg path').count() > 100);
-    await page.waitForFunction(element => element.getBoundingClientRect().top > 200, await row.elementHandle());
-    await page.getByRole('button', { name: 'Back', exact: true }).click();
-    await expectQuickOrderSpotlight();
+    await page.getByTestId('app-guide-card').getByText('Shop cylinders', { exact: true }).waitFor();
+    await page.waitForFunction(element => {
+      const bounds = element.getBoundingClientRect();
+      const hole = document.querySelector('[data-testid="app-guide-spotlight"]').getBoundingClientRect();
+      const heading = element.firstElementChild.getBoundingClientRect();
+      return bounds.top >= 0 && hole.top <= heading.top && hole.bottom >= heading.bottom
+        && hole.height > 100 && hole.bottom < window.innerHeight;
+    }, await shelf.elementHandle());
+    assert.ok(await page.getByTestId('mascot-thumbs-up-smile').locator('svg path').count() > 100);
   } finally { await context.close(); }
 });
 
@@ -503,7 +475,6 @@ test('customer guide uses the real active order list and honors reduced motion o
     const mascot = card.locator('[data-testid^="mascot-"]');
     const hole = await spotlight.boundingBox();
     assert.ok(hole.height > 0 && hole.y + hole.height < (await mascot.boundingBox()).y);
-    await next.click();
     await next.click();
     await next.click();
     await page.getByRole('button', { name: 'DONE' }).click();
@@ -797,6 +768,172 @@ test('tracking back responds near the arrow and returns to the previous Home ent
     await activeOrder.waitFor({ timeout: 3_000 });
   } finally { await context.close(); }
 });
+
+test('Home shows all cylinder sizes and selects the tapped size in checkout', { timeout: 15_000 }, async () => {
+  const { context, page } = await newContext(sessionFor('customer'));
+  try {
+    await context.route('**/api/branches/public', route => route.fulfill({ json: { branches: [
+      { id: 'test-branch', name: 'Test branch', address: 'Test address' },
+    ] } }));
+    await context.route('**/api/prices/for-branch/test-branch', route => route.fulfill({ json: {
+      prices: ['50kg', '22kg', '11kg', '5kg', '2.7kg'].map(cylinder_size => ({ cylinder_size, unit_price: 1300, in_stock: true })),
+    } }));
+    await page.goto(`${baseUrl}/customer/home`);
+    await page.getByText('Shop cylinders', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Quick order', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: /^Shop .+ cylinder,/ }).count(), 5);
+    await page.getByRole('button', { name: /^Shop 50 KG cylinder,/ }).click();
+    await page.getByRole('button', { name: 'Choose cylinders' }).click();
+    await page.getByRole('button', { name: 'Remove one 50 KG cylinder' }).waitFor();
+  } finally { await context.close(); }
+});
+
+test('Order again checks the past quantities, uses current prices, and requires confirmation', { timeout: 20_000 }, async () => {
+  const addressId = '00000000-0000-4000-8000-000000000013';
+  const branchId = '00000000-0000-4000-8000-000000000002';
+  const oldOrder = {
+    id: '00000000-0000-4000-8000-000000000016', status: 'Delivered', branch_id: branchId,
+    delivery_address: '99 Synthetic Street, Agtangao, Bangued, Abra',
+    cylinder_size: '11kg', quantity: 2, requested_at: '2026-11-13T00:00:00Z',
+    total_amount: 900, payment_method: 'PayMongo', payment_status: 'Paid',
+    items: [{ cylinder_size: '11kg', quantity: 2 }, { cylinder_size: '5kg', quantity: 1 }],
+  };
+  const { context, page, requests } = await newContext(sessionFor('customer'), {
+    orders: [oldOrder, { ...oldOrder, id: 'cancelled-order', status: 'Cancelled' }],
+  });
+  page.setDefaultTimeout(4_000);
+  let savedAddressAvailable = true;
+  try {
+    await context.route('**/api/customer/addresses', route => route.fulfill({ json: { addresses: savedAddressAvailable ? [{
+      id: addressId, label: 'Office', full_address: oldOrder.delivery_address,
+      street: '99 Synthetic Street', barangay: 'Agtangao', city: 'Bangued', province: 'Abra',
+      contact_number: '+639171234567', latitude: 14.45, longitude: 121.01,
+    }] : [] } }));
+    await context.route('**/api/branches/public', route => route.fulfill({ json: { branches: [
+      { id: 'different-branch', name: 'Another branch', city: 'Bangued' },
+      { id: branchId, name: 'Original branch', city: 'Bangued' },
+    ] } }));
+    await context.route(`**/api/prices/for-branch/${branchId}`, route => route.fulfill({ json: {
+      prices: ['50kg', '22kg', '11kg', '5kg', '2.7kg'].map(cylinder_size => ({ cylinder_size, unit_price: 1300, in_stock: true })),
+    } }));
+    const checks = [];
+    let available = false;
+    let respondToStockCheck = true;
+    let delayedStockResponse;
+    await context.route(`**/api/service-requests/me/${oldOrder.id}/reorder-stock`, route => {
+      checks.push(route.request().method());
+      if (!respondToStockCheck) {
+        delayedStockResponse = route;
+        return;
+      }
+      return route.fulfill({ json: { available } });
+    });
+
+    await page.goto(`${baseUrl}/customer/orders`);
+    const showPastOrders = () => page.getByRole('tab', { name: 'Past Orders (2)' }).click();
+    const orderAgain = page.getByRole('button', { name: 'Order again' });
+    await showPastOrders();
+    assert.equal(await orderAgain.count(), 1);
+    await orderAgain.click();
+    await page.getByText('STEP 2 OF 4', { exact: true }).waitFor();
+    await page.getByText(/The branch cannot fill the previous quantities/).waitFor();
+    await page.getByRole('button', { name: 'Remove one 11 KG cylinder' }).waitFor();
+    available = true;
+    await page.goto(`${baseUrl}/customer/orders`);
+    await showPastOrders();
+    await orderAgain.click();
+    await page.getByText('STEP 4 OF 4', { exact: true }).waitFor();
+    await page.getByText('Original branch', { exact: true }).waitFor();
+    await page.getByText('Quantity: 2 • ₱2,600', { exact: true }).waitFor();
+    await page.getByText('Quantity: 1 • ₱1,300', { exact: true }).waitFor();
+    assert.deepEqual(checks, ['GET', 'GET']);
+    assert.equal(requests.some(request => request.method === 'POST' && request.path === '/api/service-requests/customer'), false);
+    const checkout = page.waitForRequest(request => new URL(request.url()).pathname === '/api/service-requests/customer');
+    await page.getByRole('button', { name: 'PLACE ORDER' }).click();
+    assert.equal((await checkout).postDataJSON().savedAddressId, addressId);
+
+    respondToStockCheck = false;
+    await page.goto(`${baseUrl}/customer/orders`);
+    await showPastOrders();
+    await page.clock.install();
+    const pendingStockCheck = page.waitForRequest(request => request.url().endsWith('/reorder-stock'));
+    await orderAgain.click();
+    await pendingStockCheck;
+    await page.getByText('Preparing your order…', { exact: true }).waitFor();
+    await page.clock.fastForward(11_000);
+    await page.getByText('STEP 2 OF 4', { exact: true }).waitFor();
+    await page.getByText(/Availability could not be confirmed/).waitFor();
+    await delayedStockResponse?.fulfill({ json: { available: true } }).catch(() => {});
+    assert.equal(await page.getByText('STEP 4 OF 4', { exact: true }).count(), 0);
+
+    savedAddressAvailable = false;
+    await page.goto(`${baseUrl}/customer/orders`);
+    await showPastOrders();
+    await orderAgain.click();
+    await page.getByText('STEP 1 OF 4', { exact: true }).waitFor();
+    await page.getByText(/Confirm your delivery address, contact details, and branch/).waitFor();
+    assert.deepEqual(checks, ['GET', 'GET', 'GET']);
+  } finally { await context.close(); }
+});
+
+test('the assigned rider sees the destination before starting, with an address fallback for older orders', { timeout: 15_000 }, async () => {
+  const assignment = {
+    serviceRequestId: '00000000-0000-4000-8000-000000000003', srCode: 'SR-001',
+    customerName: 'Customer One', deliveryAddress: 'Test address', cylinderSize: '11kg', quantity: 1,
+    dispatchedAt: '2026-11-13T00:10:00Z', requestedAt: '2026-11-13T00:00:00Z', inTransitAt: null,
+  };
+  const { context, page } = await newContext(sessionFor('driver'), {
+    dashboard: driverDashboard({ ...assignment, deliveryPin: { latitude: 14.45, longitude: 121.01 } }),
+  });
+  try {
+    await page.goto(`${baseUrl}/delivery-rider/delivery`);
+    await page.getByText('Start delivery', { exact: true }).waitFor();
+    const map = page.locator('iframe[title="Delivery location map"]');
+    await map.waitFor();
+    assert.match(await map.getAttribute('srcdoc'), /setLngLat\(\[121\.01, 14\.45\]\)/);
+    await context.route('**/api/delivery-rider/me', route => route.fulfill({ json: driverDashboard(assignment) }));
+    await page.reload();
+    await page.getByText('No pin saved. Use the customer address above.').waitFor();
+    await page.getByText('Test address', { exact: true }).waitFor();
+    assert.equal(await map.count(), 0);
+  } finally { await context.close(); }
+});
+
+for (const accountType of ['household', 'commercial']) {
+  test(`${accountType} checkout shows its own loyalty track for a multi-cylinder order`, { timeout: 30_000 }, async () => {
+    const session = sessionFor('customer');
+    session.user.app_metadata.account_type = accountType;
+    const { context, page, requests, errors } = await newContext(session, { reducedMotion: 'reduce' });
+    page.setDefaultTimeout(5_000);
+    try {
+      await context.route('**/api/branches/public', route => route.fulfill({ json: { branches: [
+        { id: 'test-branch', name: 'Test branch', address: 'Test address', city: null, province: null },
+      ] } }));
+      await context.route('**/api/prices/for-branch/test-branch', route => route.fulfill({ json: {
+        prices: ['50kg', '22kg', '11kg', '5kg', '2.7kg'].map(cylinder_size => ({ cylinder_size, unit_price: 1200, available_qty: 4 })),
+      } }));
+      await page.goto(`${baseUrl}/customer/order`);
+      await page.getByText('Choose cylinders', { exact: true }).click();
+      await page.getByRole('button', { name: 'Select 11 KG cylinder' }).click();
+      await page.getByRole('button', { name: 'Add one 11 KG cylinder' }).click();
+      await page.getByText('Review order', { exact: true }).click();
+      await page.getByText('Deliver now', { exact: true }).click();
+      await page.getByRole('button', { name: 'REVIEW ORDER', exact: true }).click();
+      if (accountType === 'commercial') {
+        await page.getByText('Commercial 30+1:', { exact: true }).waitFor();
+        await page.getByText('+1 qualifying purchase after delivery', { exact: true }).waitFor();
+        assert.equal(await page.getByText('Loyalty Points:', { exact: true }).count(), 0);
+        assert.equal(await page.getByText(/^\+\d+ pts$/).count(), 0);
+      } else {
+        await page.getByText('Loyalty Points:', { exact: true }).waitFor();
+        await page.getByText(/^\+\d+ pts$/).waitFor();
+        assert.equal(await page.getByText('Commercial 30+1:', { exact: true }).count(), 0);
+      }
+      assert.equal(requests.some(request => request.method !== 'GET'), false, 'preview does not submit an order or credit rewards');
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+}
 
 test('closing tracking after checkout returns to Home after placing just one order', { timeout: 15_000 }, async () => {
   const orders = [];
