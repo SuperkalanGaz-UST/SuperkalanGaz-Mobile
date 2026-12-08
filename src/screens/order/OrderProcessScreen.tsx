@@ -4,6 +4,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Circle, Rect } from 'react-native-svg';
 import { colors } from '@/theme/colors';
 import { fonts } from '@/theme/fonts';
 import { cardShadow, radii } from '@/theme/metrics';
@@ -1249,7 +1250,12 @@ export function OrderProcessScreen({
     p === 'paymongo' ? (
       <Feather name="smartphone" size={size} color={colors.primary} />
     ) : (
-      <Feather name="dollar-sign" size={size} color={colors.primary} />
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" accessible={false} aria-hidden>
+        <Rect x={2} y={5} width={20} height={14} rx={2} stroke={colors.primary} strokeWidth={2} />
+        <Circle cx={12} cy={12} r={3} stroke={colors.primary} strokeWidth={2} />
+        <Circle cx={6} cy={12} r={1} fill={colors.primary} />
+        <Circle cx={18} cy={12} r={1} fill={colors.primary} />
+      </Svg>
     );
 
   /* ── Steps ── */
